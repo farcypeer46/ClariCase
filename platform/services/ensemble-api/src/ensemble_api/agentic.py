@@ -40,7 +40,7 @@ async def ask(client: httpx.AsyncClient, url: str, text: str, task: str,
         if resp.status_code != 200:
             return None
         out = ChooseResponse(**resp.json())
-        return out if out.choice in candidates else None
+        return out if out.parsed and out.choice in candidates else None
     except (httpx.HTTPError, ValueError):
         return None
 

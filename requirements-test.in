@@ -1,0 +1,11 @@
+-r requirements.txt
+-e .
+-e ./platform/services/router
+-e ./platform/services/svm-api
+-e ./platform/services/embed-api
+-e ./platform/services/ensemble-api
+-e ./platform/services/agentic-api
+pytest>=8,<9
+hypothesis>=6,<7
+respx>=0.21,<1
+openpyxl>=3.1,<4

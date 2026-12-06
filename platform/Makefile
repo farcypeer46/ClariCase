@@ -39,7 +39,7 @@ up-ensemble:
 # Needs AGENTIC_API_KEY in .env and data/cache/agentic/example_pool.*
 up-agentic:
 	@[[ -f .env ]] || cp .env.example .env
-	PRIMARY_URL=http://ensemble-api:8000 AGENTIC_URL=http://agentic-api:8000 PRIMARY_TIMEOUT_S=12 \
+	PRIMARY_URL=http://ensemble-api:8000 AGENTIC_URL=http://agentic-api:8000 PRIMARY_TIMEOUT_S=45 \
 	  $(DC) --profile ensemble --profile agentic up -d --build
 
 down:
@@ -52,6 +52,7 @@ ps:
 	$(DC) ps
 
 test:
+	cd $(REPO_ROOT) && $(PY) -m pytest platform/services/issue-api/tests -v
 	cd $(REPO_ROOT) && $(PY) -m pytest platform/shared/tests -v
 	cd $(REPO_ROOT) && $(PY) -m pytest platform/services/svm-api/tests -v
 	cd $(REPO_ROOT) && $(PY) -m pytest platform/services/router/tests -v

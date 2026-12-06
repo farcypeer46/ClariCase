@@ -1,0 +1,29 @@
+# Add with -f after compose.yml when the private .issue.env is configured.
+services:
+  app:
+    environment:
+      CLARICASE_ISSUE_URL: http://issue-api:8000
+    depends_on:
+      issue-api: {condition: service_healthy}
+  issue-api:
+    build:
+      context: ../..
+      dockerfile: deploy/azure/Dockerfile
+    command: ["uvicorn", "issue_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    restart: unless-stopped
+    env_file: .issue.env
+    environment:
+      CLARICASE_ENV: production
+      ISSUE_CATALOG_DIR: /app/data/processed
+    expose: ["8000"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

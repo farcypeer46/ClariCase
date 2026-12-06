@@ -33,3 +33,13 @@ alter table public.complaints add column if not exists review_note     text;
 alter table public.complaints enable row level security;
 
 
+
+-- Apply this migration before deploying the reliability changes. Existing rows stay intact.
+alter table public.complaints add column if not exists prediction_metadata jsonb;
+alter table public.complaints add column if not exists review_history jsonb;
+alter table public.complaints add column if not exists version integer not null default 0;
+alter table public.complaints add column if not exists issue_status text;
+alter table public.complaints add column if not exists reviewed_by text;
+create index if not exists complaints_pending on public.complaints(status, confidence, submitted_at, tracking_id);
+
+alter table public.complaints add column if not exists confidence_scope text;

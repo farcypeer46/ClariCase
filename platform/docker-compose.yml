@@ -9,6 +9,8 @@ services:
       dockerfile: platform/services/issue-api/Dockerfile
     image: claricase/issue-api:dev
     environment:
+      CLARICASE_ENV: ${CLARICASE_ENV:-development}
+      CLARICASE_SERVICE_TOKEN: ${CLARICASE_SERVICE_TOKEN:-}
       ISSUE_BACKEND: ${ISSUE_BACKEND:-openai_compat}
       ISSUE_BASE_URL: ${ISSUE_BASE_URL:-https://api.groq.com/openai/v1}
       ISSUE_API_KEY: ${ISSUE_API_KEY:-}
@@ -70,7 +72,12 @@ services:
       dockerfile: platform/services/router/Dockerfile
     image: claricase/router:dev
     environment:
+      CLARICASE_ENV: ${CLARICASE_ENV:-development}
+      CLARICASE_SERVICE_TOKEN: ${CLARICASE_SERVICE_TOKEN:-}
+      PRIMARY_PATH: ${PRIMARY_PATH:-/predict}
       PRIMARY_URL: ${PRIMARY_URL}
+      PRIMARY_TIMEOUT_S: ${PRIMARY_TIMEOUT_S:-45}
+      FALLBACK_TIMEOUT_S: ${FALLBACK_TIMEOUT_S:-5}
       # Optional: tried once when PRIMARY_URL is down. Empty disables it.
       FALLBACK_URL: ${FALLBACK_URL:-}
       LOG_LEVEL: ${LOG_LEVEL}
@@ -78,7 +85,7 @@ services:
       # GET /explain/{request_id} is proxied here.
       ENSEMBLE_API_URL: ${ENSEMBLE_API_URL:-http://ensemble-api:8000}
     ports:
-      - "${ROUTER_PORT}:8000"
+      - "127.0.0.1:${ROUTER_PORT}:8000"
     depends_on:
       svm-api:
         condition: service_healthy

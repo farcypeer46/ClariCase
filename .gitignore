@@ -62,3 +62,7 @@ scheduler.pt
 # Application and training logs are runtime output
 logs/
 *.log
+
+# Case Studio frontend
+web/node_modules/
+web/dist/

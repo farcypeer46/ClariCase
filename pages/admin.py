@@ -70,7 +70,8 @@ def chart(c: alt.Chart) -> None:
 
 
 # ---------------------------------------------------------------- page
-html_block(theme.top_bar("Admin"))
+html_block(theme.top_bar("Analytics"))
+st.caption("Analytics show the newest 50,000 records; the review queue independently includes older pending complaints.")
 nav_area = nav_slot()
 
 if not check_access(store):
@@ -96,8 +97,10 @@ except Exception:
 nav(nav_area, eda.kpis(data)["pending"] if not data.empty else None)
 
 if data.empty:
-    st.info("No complaints yet. Submit one, or upload a CSV on the Bulk upload "
-            "tab, and it will show up here.")
+    with st.container(key="card_empty_stats"):
+        html_block('<div class="cc-stats">' + stat("Complaints", "0", "received so far") + stat("Needs review", "0", "awaiting a specialist") + stat("Team coverage", "—", "appears after intake") + stat("Confidence", "—", "no predictions yet") + '</div>')
+    html_block('<div class="cc-preview"><div class="cc-empty-icon">▥</div><h3>Your workspace, at a glance.</h3><p>Once complaints arrive, explore team distribution, review demand, and model confidence here.</p></div>')
+    page_link("complaints.py", "Open intake workspace")
     st.stop()
 
 train_counts, names, threshold = reference()

@@ -34,8 +34,17 @@ class IssueProb(BaseModel):
 
 
 class PredictRequest(BaseModel):
-    text: str = Field(min_length=10)
-    request_id: str | None = None
+    text: str = Field(min_length=10, max_length=20000)
+    request_id: str | None = Field(default=None, max_length=128, pattern=r"^[\w.-]+$")
+
+
+    @field_validator("text")
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("complaint is blank or too short")
+        return value
 
 
 class PredictResponse(BaseModel):
@@ -47,6 +56,10 @@ class PredictResponse(BaseModel):
     auto_route: bool
     request_id: str
     latency_ms: int = Field(ge=0)
+
+    # Structured issue decisions carry no invented confidence probability.
+    issue_result: dict | None = None
+    review_required: bool = False
 
     # ---- Added for the ensemble (optional; absent in Phase 1 responses) ----
     # This service's own probability for every team, keyed by team id.
@@ -77,13 +90,13 @@ class PredictResponse(BaseModel):
         return v
 
 
-class IssuesRequest(BaseModel):
+class IssuesRequest(PredictRequest):
     """Issue ranking for a team chosen elsewhere (ensemble-api asks svm-api
     for the stacker's team when it differs from svm-api's own)."""
-    text: str = Field(min_length=10)
+    text: str = Field(min_length=10, max_length=20000)
     team: str
     top_k: int = Field(default=3, ge=1, le=10)
-    request_id: str | None = None
+    request_id: str | None = Field(default=None, max_length=128, pattern=r"^[\w.-]+$")
 
 
 class IssuesResponse(BaseModel):
@@ -95,14 +108,14 @@ class IssuesResponse(BaseModel):
     latency_ms: int = Field(ge=0)
 
 
-class ChooseRequest(BaseModel):
+class ChooseRequest(PredictRequest):
     """agentic-api: pick one of the ML's candidates for a complaint."""
-    text: str = Field(min_length=10)
+    text: str = Field(min_length=10, max_length=20000)
     task: Literal["team", "issue"]
     candidates: list[str] = Field(min_length=1, max_length=5)
     # Required for task == "issue": the team the candidates belong to.
     team: str | None = None
-    request_id: str | None = None
+    request_id: str | None = Field(default=None, max_length=128, pattern=r"^[\w.-]+$")
 
 
 class ChooseResponse(BaseModel):
@@ -119,8 +132,8 @@ class ChooseResponse(BaseModel):
 class ExplainSectionsRequest(BaseModel):
     """Internal: ensemble-api asks svm-api / embed-api for their explanation
     sections for a complaint it has already routed."""
-    text: str = Field(min_length=1)
-    masked_text: str
+    text: str = Field(min_length=1, max_length=20000)
+    masked_text: str = Field(max_length=20000)
     chosen_team: str
     served_issues: list[str] = []
     request_id: str

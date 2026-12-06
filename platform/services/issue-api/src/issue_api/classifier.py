@@ -3,6 +3,7 @@ import json
 import time
 
 import httpx
+from claricase_platform_shared.privacy import mask
 
 from issue_api.catalog import Catalog
 from issue_api.config import Settings
@@ -77,6 +78,7 @@ class Classifier:
             raise InvalidDecision("provider returned an invalid issue decision") from exc
 
     async def classify(self, request: ClassifyRequest) -> IssueResult:
+        request = request.model_copy(update={"text": mask(request.text)})
         if request.team not in self.catalog.teams:
             raise KeyError(request.team)
         if self.slots.locked():

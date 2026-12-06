@@ -12,6 +12,7 @@ class Settings(BaseSettings):
         default="http://svm-api:8000",
         alias="PRIMARY_URL",
     )
+    primary_path: str = Field(default="/predict", alias="PRIMARY_PATH")
     primary_timeout_s: float = Field(default=5.0, alias="PRIMARY_TIMEOUT_S")
     # Optional second model service, tried once when the primary times out,
     # is unreachable or returns 5xx. Empty disables fallback (Phase 1

@@ -29,13 +29,15 @@ def to_frame(rows: list[dict]) -> pd.DataFrame:
     cols = ["tracking_id", "submitted_at", "complaint_text", "team_id",
             "team_name", "confidence", "status", "issue_id", "issue_label",
             "route", "explanation", "model_team_id", "model_team_name",
-            "reviewed_at", "review_note"]
+            "reviewed_at", "review_note", "version", "issue_status", "reviewed_by", "confidence_scope"]
     df = pd.DataFrame(rows, columns=cols)
     df["reviewed_at"] = pd.to_datetime(df["reviewed_at"], utc=True,
                                        format="ISO8601")
     df["submitted_at"] = pd.to_datetime(df["submitted_at"], utc=True,
                                         format="ISO8601")
     df["confidence"] = pd.to_numeric(df["confidence"], errors="coerce")
+    # A model score does not measure confidence in a later human reassignment.
+    df.loc[df["status"] == ASSIGNED, "confidence"] = float("nan")
     # Rows saved before `route` existed: infer it from the status.
     inferred = df["status"].map({"Routed": "auto", "Under review": "review"})
     df["route"] = df["route"].fillna(inferred).fillna("unknown")

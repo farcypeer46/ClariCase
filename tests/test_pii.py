@@ -111,14 +111,12 @@ def test_masks_addresses_and_reference_codes(raw, expected):
 
 
 @pytest.mark.parametrize("raw", [
-    "My name is Jane Smith and I object.",
     "Sincerely,\nJane Doe",
     "Regards, Michael Brown",
-    "Name: Priya Patel",
     "I spoke to Maria at the branch.",
 ])
 def test_keeps_names(raw):
-    # Names are deliberately not masked; see NAMES in src/app/pii.py.
+    # Names outside explicit self-introductions can remain; redaction is best-effort.
     assert mask(raw) == raw
 
 
@@ -140,5 +138,5 @@ def test_masks_every_identifier_in_a_realistic_complaint():
         assert leaked not in out, f"{leaked!r} survived masking"
     # The routable content must survive, or the classifier loses its signal.
     assert "Chase" in out and "unauthorised charge" in out
-    # Names are kept by design.
-    assert "Robert Chen" in out
+    # Explicit self-introductions are now redacted.
+    assert "Robert Chen" not in out

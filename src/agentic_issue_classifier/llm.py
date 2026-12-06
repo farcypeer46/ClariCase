@@ -4,8 +4,7 @@ Three backends share a `generate(prompt, choices)` API where `choices` is the
 list of valid issue IDs for the predicted team:
 
 - groq: ChatGroq (`langchain-groq`), temperature=0. Default backend; uses
-  `openai/gpt-oss-120b` via `GROQ_API_KEY`. Confidence proxy is shape-based
-  (valid-choice hit → 1.0, else 0.5).
+  `openai/gpt-oss-120b` via `GROQ_API_KEY`. Confidence is unavailable (zero); valid formatting is not certainty.
 - openai: Chat Completions, temperature=0, with logprobs for a confidence
   proxy.
 - hf_local: FLAN-T5 seq2seq with constrained decoding (prefix-allowed tokens).
@@ -81,8 +80,10 @@ class HFLocalBackend:
     def generate(self, prompt: str, choices: list[str],
                  max_new_tokens: int = 16) -> LLMResult:
         torch = self._torch
-        inputs = self.tok(prompt, return_tensors="pt", truncation=True,
-                          max_length=2048).to(self._device)
+        inputs = self.tok(prompt, return_tensors="pt", truncation=False)
+        if inputs["input_ids"].shape[-1] > 2048:
+            raise ValueError("Prompt exceeds the local model context budget; no text was silently discarded")
+        inputs = inputs.to(self._device)
         with torch.inference_mode():
             out = self.model.generate(
                 **inputs,
@@ -116,10 +117,7 @@ class OpenAIBackend:
 
     @staticmethod
     def _extract_choice(text: str, choices: list[str]) -> str:
-        for c in choices:
-            if re.search(rf"\b{re.escape(c)}\b", text):
-                return c
-        return text.strip().splitlines()[0].strip()
+        return text.strip() if text and text.strip() in choices else ""
 
     def generate(self, prompt: str, choices: list[str],
                  max_new_tokens: int = 16) -> LLMResult:
@@ -145,9 +143,8 @@ class OpenAIBackend:
 class GroqBackend:
     """Groq via `langchain-groq`'s ChatGroq. Install with `pip install langchain-groq`.
 
-    Confidence proxy is shape-based (1.0 when the answer parses to a valid
-    in-team issue ID, else 0.5) because ChatGroq doesn't surface per-token
-    logprobs uniformly across models — good enough to gate the verifier.
+    Confidence is unavailable and represented conservatively as zero;
+    parseability is never treated as correctness confidence.
     """
 
     def __init__(self, model_name: str = GROQ_MODEL_NAME,
@@ -173,10 +170,7 @@ class GroqBackend:
     def _extract_choice(text: str, choices: list[str]) -> str:
         if not text:
             return ""
-        for c in choices:
-            if re.search(rf"\b{re.escape(c)}\b", text):
-                return c
-        return text.strip().splitlines()[-1].strip()
+        return text.strip() if text.strip() in choices else ""
 
     def generate(self, prompt: str, choices: list[str],
                  max_new_tokens: int = 16) -> LLMResult:
@@ -194,7 +188,7 @@ class GroqBackend:
         resp = llm.invoke([HumanMessage(content=prompt)])
         raw = (getattr(resp, "content", "") or "").strip()
         picked = self._extract_choice(raw, choices)
-        conf = 1.0 if picked in choices else 0.5
+        conf = 0.0  # No calibrated confidence is available from this backend.
         return LLMResult(text=picked, confidence=conf, raw=raw)
 
 

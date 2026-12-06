@@ -1,0 +1,43 @@
+name: claricase-demo
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/azure/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    # Only Caddy can reach the app; there is no public backend port.
+    expose: ["8000"]
+    volumes:
+      - complaints:/data
+    stop_grace_period: 130s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      CLARICASE_DOMAIN: ${CLARICASE_DOMAIN:?Set CLARICASE_DOMAIN in the private deployment env file}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app: {condition: service_healthy}
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+volumes:
+  complaints:
+  caddy_data:
+  caddy_config:

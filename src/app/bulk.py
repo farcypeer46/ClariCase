@@ -9,6 +9,10 @@ it can be tested directly.
 from __future__ import annotations
 
 import io
+import csv
+import zipfile
+import hashlib
+import json
 from collections import Counter
 from typing import Callable, Iterable
 
@@ -24,6 +28,8 @@ _log = logsetup.get_logger(__name__)
 
 MAX_ROWS = 2000
 MIN_WORDS = 5
+MAX_TEXT_CHARS = 20000
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 EXCERPT_CHARS = 140
 
 # Checked in order, against lower-cased column names.
@@ -58,16 +64,36 @@ def read_upload(name: str, data: bytes) -> pd.DataFrame:
     # Log the upload by file name only; the bytes (which hold complaint text)
     # are never logged so raw content can never leak (Req 6.1, 6.2, 8.1).
     _log.info("bulk upload received", extra={"file_name": name})
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise BulkError("File is too large. Upload at most 10 MB.")
     lower = name.lower()
+    if lower.endswith(".xls"):
+        raise BulkError("Save legacy Excel files as .xlsx or CSV.")
     try:
         if lower.endswith((".xlsx", ".xls")):
             if not excel_supported():
                 raise BulkError("Excel files aren't supported here yet. "
                                 "Please save the sheet as CSV.")
-            df = pd.read_excel(io.BytesIO(data), dtype=str)
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                if sum(info.file_size for info in archive.infolist()) > 50 * 1024 * 1024:
+                    raise BulkError("Excel workbook expands beyond the 50 MB processing limit.")
+            from openpyxl import load_workbook
+            workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            try:
+                headers = next(workbook.worksheets[0].iter_rows(values_only=True), ())
+                normalized = [str(h or "").strip().casefold() for h in headers]
+                if len(set(normalized)) != len(normalized):
+                    raise BulkError("Column names must be unique after trimming spaces.")
+            finally:
+                workbook.close()
+            df = pd.read_excel(io.BytesIO(data), dtype=str, nrows=MAX_ROWS + 1)
         else:
+            headers = next(csv.reader(io.StringIO(data.decode("utf-8-sig"))), [])
+            normalized = [h.strip().casefold() for h in headers]
+            if len(set(normalized)) != len(normalized):
+                raise BulkError("Column names must be unique after trimming spaces.")
             df = pd.read_csv(io.BytesIO(data), dtype=str,
-                             keep_default_na=False, encoding_errors="replace")
+                             keep_default_na=False, encoding_errors="strict", nrows=MAX_ROWS + 1)
     except BulkError as exc:
         # Log the user-facing reason (count/format only, never file content).
         _log.warning("bulk upload rejected",
@@ -82,6 +108,8 @@ def read_upload(name: str, data: bytes) -> pd.DataFrame:
         raise err from exc
     df = df.fillna("")
     df.columns = [str(c).strip() for c in df.columns]
+    if len(set(c.casefold() for c in df.columns)) != len(df.columns):
+        raise BulkError("Column names must be unique after trimming spaces.")
     if df.empty or not len(df.columns):
         err = BulkError("This file has no rows.")
         _log.warning("bulk upload rejected",
@@ -137,12 +165,13 @@ def _excerpt(text: str) -> str:
 
 def route_rows(texts: list[str], refs: list[str] | None,
                predict_fn: Callable[[str], dict],
-               on_progress: Callable[[int, int], None] | None = None
+               on_progress: Callable[[int, int], None] | None = None,
+               batch_id: str | None = None,
                ) -> tuple[list[dict], list[dict], list[dict]]:
     """Route each text. Returns (records to store, result rows, skipped rows).
 
     Texts shorter than MIN_WORDS are skipped, as in the single form. Text is
-    masked before prediction, so nothing downstream sees raw personal details.
+    masked before prediction, to reduce exposure; this is not complete anonymization.
     """
     records, results, skipped = [], [], []
     total = len(texts)
@@ -152,7 +181,7 @@ def route_rows(texts: list[str], refs: list[str] | None,
     for i, raw in enumerate(texts):
         ref = (refs[i] if refs else "") or ""
         text = str(raw).strip()
-        if len(text.split()) < MIN_WORDS:
+        if len(text.split()) < MIN_WORDS or len(text) > MAX_TEXT_CHARS:
             skipped.append({"row": i + 1, "reference": ref})
         else:
             masked = mask(text)
@@ -165,14 +194,21 @@ def route_rows(texts: list[str], refs: list[str] | None,
                 # JSON log an exc_type/exc_message (Req 7.1, 7.4). The batch keeps
                 # going so one bad row cannot abort the rest (Req 8.4).
                 errors += 1
-                _log.error("bulk row prediction failed", exc_info=True,
+                results.append({"row": i + 1, "reference": ref, "tracking_id": "",
+                                "team": "", "issue": "", "confidence": None,
+                                "status": "Failed", "complaint": _excerpt(masked),
+                                "error": "prediction_failed"})
+                _log.error("bulk row prediction failed",
                            extra={"row": i + 1,
                                   "exc_type": type(exc).__name__,
-                                  "exc_message": str(exc)})
+                                  "error_code": "prediction_failed"})
                 if on_progress is not None:
                     on_progress(i + 1, total)
                 continue
             record = build_record(masked, prediction)
+            if batch_id:
+                record["tracking_id"] = "CC-" + hashlib.sha256(
+                    f"{batch_id}:{i}".encode()).hexdigest()[:32].upper()
             records.append(record)
             results.append({
                 "row": i + 1,
@@ -199,10 +235,13 @@ def route_rows(texts: list[str], refs: list[str] | None,
 
 
 def summarise(results: list[dict]) -> dict:
+    failed = sum(r["status"] in ("Failed", "Not saved") for r in results)
+    results = [r for r in results if r["status"] not in ("Failed", "Not saved", "Skipped")]
     teams = Counter(r["team"] for r in results)
     auto = sum(r["status"] == "Routed" for r in results)
     return {
         "routed": len(results),
+        "failed": failed,
         "auto": auto,
         "review": len(results) - auto,
         "teams": teams.most_common(),
@@ -213,4 +252,11 @@ def export_csv(results: list[dict]) -> bytes:
     cols = ["row", "reference", "tracking_id", "team", "issue", "confidence",
             "status", "complaint"]
     df = pd.DataFrame(results, columns=cols)
+    for col in df.columns:
+        df[col] = df[col].map(lambda v: "'" + v if isinstance(v, str)
+                             and v.lstrip().startswith(("=", "+", "-", "@", "\t", "\r")) else v)
     return df.to_csv(index=False).encode("utf-8")
+
+
+def upload_signature(data: bytes, text_column: str, ref_column: str | None) -> str:
+    return hashlib.sha256(data + json.dumps([text_column, ref_column]).encode()).hexdigest()

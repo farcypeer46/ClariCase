@@ -1,11 +1,11 @@
 [theme]
 base = "light"
-primaryColor = "#0E8C7E"
-backgroundColor = "#F2F3F4"
-secondaryBackgroundColor = "#EDF1F4"
-textColor = "#17202A"
-borderColor = "#DDE3E8"
-baseRadius = "0.375rem"
+primaryColor = "#6554D9"
+backgroundColor = "#F5F5FA"
+secondaryBackgroundColor = "#EEEBF7"
+textColor = "#29283F"
+borderColor = "#E2DFED"
+baseRadius = "0.65rem"
 font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
 headingFont = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
 codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
@@ -14,3 +14,7 @@ codeFont = "IBM Plex Mono:https://fonts.googleapis.com/css2?family=IBM+Plex+Mono
 toolbarMode = "minimal"
 # The admin dashboard (pages/admin.py, at /admin) is not linked for users.
 showSidebarNavigation = false
+
+[server]
+address = "127.0.0.1"
+maxUploadSize = 10
