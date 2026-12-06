@@ -1,13 +1,7 @@
-"""Shared look for the intake app and the admin dashboard (Graphite & mint).
-
-A dark graphite band runs across the top of the page; white cards start on
-the band and overlap its lower edge. The band is painted as the app
-background, so it needs no layout of its own. Cards are keyed containers
-(st.container(key="card_…")), which Streamlit renders with the class
-"st-key-card_…".
-"""
+"""Shared presentation components for the ClariCase workspace."""
 
 import html as _html
+from pathlib import Path
 
 BAND = "#1D2024"
 BAND_MUTED = "#AEB3BA"
@@ -16,10 +10,10 @@ MUTED = "#5C6773"
 LINE = "#DDE3E8"
 LINE_SOFT = "#EDF1F4"
 PAGE = "#F2F3F4"
-ACCENT = "#0E8C7E"
-ACCENT_SOFT = "#9ED3CB"
-SOFT = "#E2F3F0"
-MARK = "#D9F5E8"
+ACCENT = "#6554D9"
+ACCENT_SOFT = "#B9ADEB"
+SOFT = "#F0EDFB"
+MARK = "#E4DBFF"
 OK = "#1A7F37"
 OK_SOFT = "#E6F4EA"
 WARN = "#B26B00"
@@ -49,99 +43,9 @@ TEAM_CODES = {"T01": "CR", "T02": "DC", "T03": "CC", "T04": "BA", "T05": "TR",
 
 
 def css(band_px: int = 300) -> str:
-    """Page styles. `band_px` is how far the dark band reaches down."""
+    """Shared styles; band_px is retained for existing page callers."""
     return f"""
 <style>
-  .stApp {{ background: linear-gradient(180deg, {BAND} 0, {BAND} {band_px}px,
-                                        {PAGE} {band_px}px) no-repeat,
-                        {PAGE}; }}
-  /* Faint grid on the band, fading out towards its lower edge */
-  .stApp {{ position: relative; }}
-  .stApp::before {{ content: ""; position: absolute; top: 0; left: 0; right: 0;
-      height: {band_px}px; pointer-events: none; z-index: 0;
-      background-image:
-        linear-gradient(rgba(255,255,255,.045) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,.045) 1px, transparent 1px);
-      background-size: 36px 36px;
-      -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 90%);
-      mask-image: linear-gradient(180deg, #000 0%, transparent 90%); }}
-  [data-testid="stAppViewContainer"] {{ position: relative; z-index: 1; }}
-  .block-container {{ max-width: 1240px; padding-top: 0.6rem;
-                      padding-bottom: 3rem; }}
-  [data-testid="stStatusWidget"] {{ visibility: hidden; }}
-  [data-testid="stHeader"] {{ background: transparent; }}
-  [data-testid="stToolbar"] button {{ color: {BAND_MUTED}; }}
-
-  /* Brand row */
-  .cc-top {{ display: flex; align-items: center; gap: 10px; height: 60px;
-             border-bottom: 1px solid rgba(255,255,255,.09); }}
-  .cc-word {{ font-size: 17px; font-weight: 600; color: #fff; }}
-  .cc-area {{ font-size: 13px; color: {BAND_MUTED}; margin-left: 6px;
-              padding-left: 12px; border-left: 1px solid rgba(255,255,255,.15); }}
-  .cc-env {{ margin-left: auto; font-size: 12.5px; color: {BAND_MUTED}; }}
-
-  /* Tabs sit in the brand row, on the right */
-  /* admin page links, sitting in the brand row */
-  .st-key-cc_nav {{ margin-top: -64px; height: 44px; align-items: center;
-                    position: relative; z-index: 2; }}
-  .st-key-cc_nav [data-testid="stPageLink"] a {{ padding: 7px 12px;
-      border-radius: 6px; background: transparent; }}
-  .st-key-cc_nav [data-testid="stPageLink"] a span,
-  .st-key-cc_nav [data-testid="stPageLink"] a p {{ color: {BAND_MUTED};
-      font-size: 14px; }}
-  .st-key-cc_nav [data-testid="stPageLink"] a:hover span,
-  .st-key-cc_nav [data-testid="stPageLink"] a:hover p {{ color: #fff; }}
-  .st-key-cc_nav [data-testid="stPageLink"] a[aria-current="page"] {{
-      background: rgba(255,255,255,.10); }}
-  .st-key-cc_nav [data-testid="stPageLink"] a[aria-current="page"] span,
-  .st-key-cc_nav [data-testid="stPageLink"] a[aria-current="page"] p {{
-      color: #fff; font-weight: 600; }}
-  .st-key-cc_nav .cc-navlink {{ padding: 7px 12px; border-radius: 6px;
-      color: {BAND_MUTED}; font-size: 14px; text-decoration: none; }}
-  .st-key-cc_nav .cc-navlink:hover {{ color: #fff; }}
-  .cc-navlink {{ color: {ACCENT}; font-weight: 600; text-decoration: none; }}
-  .stTabs {{ position: relative; }}
-  .stTabs [role="tablist"] {{ position: absolute; top: -50px; right: 0;
-                              gap: 4px; z-index: 5; border: 0 !important;
-                              box-shadow: none !important; }}
-  .stTabs .react-aria-SelectionIndicator {{ display: none; }}
-  .stTabs [role="tablist"], .stTabs [role="tablist"] *,
-  .stTabs [data-orientation="horizontal"] {{ border-bottom: 0 !important; }}
-  .stTabs [role="tablist"]::before, .stTabs [role="tablist"]::after {{
-      display: none !important; }}
-  .stTabs [data-testid="stTab"] {{ padding: 7px 12px; border-radius: 6px;
-                                   height: auto; border: 0; }}
-  .stTabs [data-testid="stTab"] p {{ font-size: 14px; color: {BAND_MUTED}; }}
-  .stTabs [data-testid="stTab"]:hover p {{ color: #fff; }}
-  .stTabs [data-testid="stTab"][aria-selected="true"] {{
-      background: rgba(255,255,255,.10); }}
-  .stTabs [data-testid="stTab"][aria-selected="true"] p {{
-      color: #fff; font-weight: 500; }}
-  .stTabs [data-testid="stTabPanel"] {{ padding-top: 0; }}
-
-  /* Inputs inside cards */
-  [class*="st-key-card_"] textarea {{ background: #FCFCFD; font-size: 14.5px;
-                                      line-height: 1.55; }}
-  [class*="st-key-card_"] input {{ background: #FCFCFD; }}
-  [class*="st-key-card_"] [data-testid="stFileUploaderDropzone"] {{
-      background: #FCFCFD; border: 1px dashed {LINE}; }}
-  [class*="st-key-card_"] [data-baseweb="textarea"],
-  [class*="st-key-card_"] [data-baseweb="input"] {{ background: #FCFCFD;
-      border: 1px solid {LINE}; }}
-
-  /* Heading on the band */
-  .cc-h1 {{ margin: 34px 0 0; font-size: 30px; font-weight: 600;
-            letter-spacing: -0.01em; line-height: 1.2; color: #fff; }}
-  .cc-sub {{ margin: 8px 0 26px; font-size: 15px; line-height: 1.5;
-             color: {BAND_MUTED}; max-width: 640px; }}
-  .cc-crumbs {{ display: flex; flex-wrap: wrap; list-style: none;
-                margin: -10px 0 18px; padding: 0; font-size: 13px;
-                color: {BAND_MUTED}; }}
-  .cc-crumbs li {{ margin: 0; padding: 0; }}
-  .cc-crumbs li + li::before {{ content: "/"; margin: 0 10px; opacity: .4; }}
-  .cc-crumbs li.done {{ color: #D5D9DE; }}
-  .cc-crumbs li.now {{ color: #fff; font-weight: 600; }}
-
   /* Cards */
   [class*="st-key-card_"] {{ background: #FFFFFF; border-radius: 10px;
       padding: 16px 20px 18px;
@@ -287,22 +191,34 @@ def css(band_px: int = 300) -> str:
                 border-top: 1px solid {LINE}; margin-top: 36px;
                 padding-top: 12px; }}
 
-  @media (max-width: 760px) {{
-    .stApp {{ background: linear-gradient(180deg, {BAND} 0,
-              {BAND} {band_px + 170}px, {PAGE} {band_px + 170}px) no-repeat,
-              {PAGE}; }}
-    .stTabs [role="tablist"] {{ position: static; margin: 8px 0 0; }}
-    .cc-h1 {{ font-size: 24px; margin-top: 22px; }}
-  }}
+{(Path(__file__).with_name("workspace.css")).read_text()}
 </style>
 """
 
 
 def top_bar(area: str = "", right: str = "") -> str:
-    area_html = f'<span class="cc-area">{area}</span>' if area else ""
-    right_html = f'<span class="cc-env">{right}</span>' if right else ""
-    return (f'<div class="cc-top">{LOGO}<span class="cc-word">ClariCase</span>'
-            f'{area_html}{right_html}</div>')
+    area_html = f'<span class="cc-area">{esc(area)}</span>' if area else ""
+    current = "workspace" if not area else area.lower()
+    navigation = [("workspace", "/", "Workspace"), ("analytics", "/admin", "Analytics"), ("review", "/review", "Review queue")]
+    if area:
+        navigation = [("workspace", "/", "← Back to workspace")]
+    links = "".join(
+        f'<a href="{url}" target="_self"' + (' aria-current="page"' if key == current else '') + f'>{label}</a>'
+        for key, url, label in navigation
+    )
+    return (f'<header class="cc-top">{LOGO}<span class="cc-word">ClariCase</span>'
+            f'{area_html}<nav class="cc-top-links" aria-label="Workspace navigation">{links}</nav></header>')
+
+
+def workspace_hero() -> str:
+    return ('<section class="cc-hero"><div><div class="cc-eyebrow">Complaint intelligence workspace</div>'
+            '<h1>Every complaint.<br><em>A clearer next step.</em></h1>'
+            '<p>Turn customer stories into structured issues and team suggestions, with room for human judgment.</p>'
+            '<div class="cc-hero-badges"><span>11 product teams</span><span>Issue classification</span><span>Specialist review</span></div></div>'
+            '<div class="cc-flow" aria-label="Workflow: complaint, team suggestion, issue classification">'
+            '<div class="cc-flow-box"><span class="cc-flow-icon">≡</span><div><b>A customer tells their story</b><small>Start with the complaint, in their own words</small></div><span class="cc-flow-step">01</span></div>'
+            '<div class="cc-flow-join"></div><div class="cc-flow-box featured"><span class="cc-flow-icon">↗</span><div><b>Find the relevant team</b><small>Product classification with confidence</small></div><span class="cc-flow-step">02</span></div>'
+            '<div class="cc-flow-join"></div><div class="cc-flow-box"><span class="cc-flow-icon">✓</span><div><b>Identify the issue</b><small>A structured suggestion, ready for review</small></div><span class="cc-flow-step">03</span></div></div></section>')
 
 
 def stat(label: str, value: str, foot: str = "") -> str:

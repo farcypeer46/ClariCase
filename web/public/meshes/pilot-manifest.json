@@ -1,0 +1,28 @@
+{
+  "T03": {
+    "triangles": 45988,
+    "draw_groups": 4,
+    "bytes": 1398784,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "Champagne",
+      "Lacquer",
+      "Titanium"
+    ]
+  },
+  "T06": {
+    "triangles": 6628,
+    "draw_groups": 6,
+    "bytes": 161832,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "Titanium",
+      "Steel",
+      "WindowLight",
+      "Glass",
+      "Champagne"
+    ]
+  }
+}

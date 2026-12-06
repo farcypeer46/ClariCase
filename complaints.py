@@ -7,6 +7,7 @@ Served as the home page by streamlit_app.py (run: streamlit run streamlit_app.py
 """
 
 import html
+import hashlib
 import os
 import time
 import uuid
@@ -17,11 +18,15 @@ import pandas as pd
 import streamlit as st
 
 from src.app import bulk, theme
+from src.app.jobs import BatchRunner, summary as batch_summary
 from src.app.bulk import issue_name
 from src.app.highlight import highlight
 from src.app.pii import DATE_REDACTION, REDACTION, mask
 from src.app.storage import build_record, make_store, normalise_tracking_id
-from src.improved_model_1.predict import load_model, predict
+from src.improved_model_1.predict import load_model
+from src.app.inference import predict, pipeline_name, MAX_TEXT_CHARS
+from src.app.security import track_limits
+from src.app.settings import production
 from src.obs import logsetup
 
 MIN_WORDS = bulk.MIN_WORDS
@@ -35,9 +40,9 @@ ISSUES_SHOWN = 3
 
 # Prediction takes well under a second once the model is loaded; each step
 # stays on screen this long so the progress is readable.
-STEP_PAUSE_SEC = 1
+STEP_PAUSE_SEC = 0
 # How long the fully ticked checklist stays before the result appears.
-DONE_PAUSE_SEC = 0.5
+DONE_PAUSE_SEC = 0
 
 # Bulk rows are saved in chunks; each chunk is saved whole or not at all.
 SAVE_CHUNK = 500
@@ -152,6 +157,8 @@ def get_explainer():
 
 
 def agent_view_enabled() -> bool:
+    if not st.session_state.get("admin_ok") or time.time() >= st.session_state.get("admin_expires", 0):
+        return False
     raw = os.environ.get("CLARICASE_AGENT_VIEW")
     if not raw:
         try:
@@ -172,7 +179,7 @@ def candidates_to_show(candidates: list[dict]) -> list[dict]:
 
 
 def status_mark(status: str) -> str:
-    css, text = {"Routed": ("cc-s-ok", "Auto-routed"),
+    css, text = {"Routed": ("cc-s-ok", "Automatically classified"),
                  "Under review": ("cc-s-warn", "Needs review"),
                  "Assigned": ("cc-s-ok", "Assigned")}.get(
         status, ("", status))
@@ -201,7 +208,7 @@ def bar_rows(items: list[tuple[str, float]]) -> str:
 
 
 def intro(title: str, sub: str) -> None:
-    html_block(f'<div class="cc-h1">{title}</div><div class="cc-sub">{sub}</div>')
+    html_block(f'<h2 class="cc-h1">{title}</h2><div class="cc-sub">{sub}</div>')
 
 
 # ---------------------------------------------------------------- single
@@ -209,8 +216,7 @@ def handle_submit() -> None:
     # Only captures the text; the work runs in process_complaint() so the
     # page can show progress steps while it happens.
     text = st.session_state["complaint_text"].strip()
-    st.session_state["complaint_text"] = ""
-    if len(text.split()) < MIN_WORDS:
+    if len(text.split()) < MIN_WORDS or len(text) > MAX_TEXT_CHARS:
         # Log that intake was skipped for being too short, recording the word
         # count only, never the raw complaint text (Req 3.1, 6.1). Guarded so a
         # logging fault cannot change the control flow (Req 9.1).
@@ -225,12 +231,15 @@ def handle_submit() -> None:
         return
     st.session_state["submit_result"] = None
     # Redact before anything downstream sees it: the raw text is never
-    # predicted on, stored or displayed. Length is checked first so a
+    # forwarded unnecessarily. Masking is best-effort. Length is checked first so a
     # complaint is not rejected for the words masking removes.
     st.session_state["pending_text"] = mask(text)
+    if st.session_state.get("last_submission_text") != mask(text):
+        st.session_state["submission_id"] = "CC-" + uuid.uuid4().hex.upper()
+        st.session_state["last_submission_text"] = mask(text)
 
 
-STEPS = ("Masking personal details", "Identifying the team",
+STEPS = ("Masking detected identifiers", "Identifying the team",
          "Assigning the issue", "Saving and assigning a tracking ID")
 
 
@@ -264,19 +273,28 @@ def process_complaint(text: str) -> dict:
         redactions = text.count(REDACTION) + text.count(DATE_REDACTION)
         log.info("intake received",
                  extra={"step": "intake",
-                        "snippet": logsetup.snippet(text),
+                        "characters": len(text),
                         "redactions": redactions})
     except Exception:
         pass
 
+    try:
+        if store.get(st.session_state["submission_id"]):
+            return {"kind": "already_saved", "id": st.session_state["submission_id"]}
+    except Exception:
+        return {"kind": "error", "message": "Storage is unavailable. Your draft is retained; please retry."}
     placeholder = st.empty()
     render_steps(placeholder, 0)
     time.sleep(STEP_PAUSE_SEC)
 
     # One model call gives both; the steps show the team, then the issue.
     render_steps(placeholder, 1)
-    with logsetup.log_step(log, "predict"):
-        prediction = predict(text, model=get_model())
+    try:
+        prediction = predict(text, model=None if os.getenv("CLARICASE_PRODUCT_URL") else get_model())
+    except Exception as exc:
+        log.error("prediction failed", extra={"exc_type": type(exc).__name__})
+        placeholder.empty()
+        return {"kind": "error", "message": "Classification is unavailable. Your draft is retained; please retry."}
     time.sleep(STEP_PAUSE_SEC)
 
     render_steps(placeholder, 2)
@@ -285,6 +303,7 @@ def process_complaint(text: str) -> dict:
     render_steps(placeholder, 3)
     with logsetup.log_step(log, "build_record"):
         record = build_record(text, prediction)
+        record["tracking_id"] = st.session_state["submission_id"]
     try:
         with logsetup.log_step(log, "store_save"):
             store.add(record)
@@ -323,12 +342,11 @@ def render_result(record: dict, prediction: dict) -> None:
                            for t in teams[1:])
         also = f'<div class="cc-also">Also possible: {others}</div>'
     note = ("" if routed else
-            '<div class="cc-also">Below the routing threshold, so a specialist '
-            'will confirm the team.</div>')
+            '<div class="cc-also">Specialist review is required before this decision is confirmed.</div>')
     html_block(
         f'<div class="cc-result-top"><div class="cc-team">'
         f'<div class="cc-avatar">{theme.team_code(top.get("team_id"), top["team_name"])}</div>'
-        f'<div><div class="cc-team-label">{"Sent to" if routed else "Most likely team"}</div>'
+        f'<div><div class="cc-team-label">{"Suggested team" if routed else "Most likely team"}</div>'
         f'<div class="cc-team-name">{esc(top["team_name"])}</div>'
         f'<div class="cc-meta">{status_mark(record["status"])}</div>'
         f'</div></div>'
@@ -340,7 +358,13 @@ def render_result(record: dict, prediction: dict) -> None:
         '<div class="cc-muted cc-track-note">Copy this ID to check progress on '
         'the Track tab.</div>'
         f'<div class="cc-label">{"Likely issue" if len(issues) == 1 else "Likely issues"}</div>'
-        + bar_rows([(issue_name(i["issue_label"]), i["confidence"]) for i in issues]))
+        + bar_rows([(issue_name(i["issue_label"]), i["confidence"]) for i in issues if i.get("confidence") is not None]))
+    for issue in issues:
+        if issue.get("confidence") is None:
+            st.write(issue_name(issue["issue_label"]))
+    if not issues:
+        st.info("Issue unresolved — specialist review required.")
+    st.caption("Keep your tracking ID private. It provides access to status. No external team delivery has been confirmed.")
 
 
 def _explain(record: dict, prediction: dict) -> dict:
@@ -433,6 +457,19 @@ def _phrases(decision_record) -> list[str]:
 
 
 def render_why_panel(record: dict, prediction: dict) -> None:
+    if prediction.get("issue_result") is not None:
+        decision = prediction["issue_result"]
+        st.write("Issue review: " + decision.get("status", "unresolved").replace("_", " "))
+        st.write(decision.get("reason", "Specialist review required."))
+        for quote in decision.get("evidence", []):
+            st.text(quote)
+        st.caption("This is a proposed issue, not a calibrated confidence estimate.")
+        return
+    if os.getenv("CLARICASE_PRODUCT_URL"):
+        st.caption("Prediction supplied by the product service; no local-model explanation is substituted.")
+        return
+    if not st.checkbox("Show model explanation", key="explain_" + record["tracking_id"]):
+        return
     key = record["tracking_id"]
     cache = st.session_state.setdefault("explanations", {})
     with st.container():
@@ -506,41 +543,27 @@ def render_why_panel(record: dict, prediction: dict) -> None:
 
 
 def empty_preview() -> str:
-    """A greyed-out result card, so the layout is visible before routing."""
-    bars = "".join(
-        f'<div class="cc-bar-row{" top" if i == 0 else ""}"><div '
-        f'class="cc-ghost-line" style="width:{w}%"></div><div class="cc-track">'
-        f'<div class="cc-fill" style="width:{f}%"></div></div><span '
-        f'class="cc-bar-val">—</span></div>'
-        for i, (w, f) in enumerate([(70, 80), (52, 18), (44, 8)]))
-    return (
-        '<div class="cc-ghost"><div class="cc-result-top"><div class="cc-team">'
-        '<div class="cc-avatar">··</div><div><div class="cc-team-label">'
-        'Sent to</div><div class="cc-team-name">Team name</div>'
-        '<div class="cc-meta"><span class="cc-status">Status</span>'
-        '<span class="cc-id">CC-······</span></div></div></div>'
-        + theme.gauge(0.0).replace("<b>0%</b>", "<b>—</b>") +
-        '</div><div class="cc-label">Likely issues</div>' + bars
-        + '<div class="cc-label">Why this team</div>'
-          '<div class="cc-ghost-line" style="width:96%"></div>'
-          '<div class="cc-ghost-line" style="width:88%"></div>'
-          '<div class="cc-ghost-line" style="width:60%"></div></div>'
-          '<div class="cc-ghost-cap">Route a complaint to see the team, '
-          'confidence, tracking ID and the reasoning.</div>')
+    """Explain the result without presenting invented predictions."""
+    return ('<div class="cc-preview"><div class="cc-section-kicker">Classification preview</div>'
+            '<div class="cc-empty-icon" aria-hidden="true">◎</div><h3>From story to structure.</h3>'
+            '<p>Your result will appear here after you submit a complaint. You stay in control of the next step.</p>'
+            '<div class="cc-preview-row"><span class="cc-preview-num">01</span><div><b>Suggested team</b><small>The relevant financial product team</small></div><span>↗</span></div>'
+            '<div class="cc-preview-row"><span class="cc-preview-num">02</span><div><b>Issue &amp; supporting context</b><small>Understand the classification</small></div><span>≡</span></div>'
+            '<div class="cc-preview-row"><span class="cc-preview-num">03</span><div><b>A private tracking receipt</b><small>Follow the review status later</small></div><span>⌁</span></div></div>')
 
 
 def render_single_tab() -> None:
-    intro("Customer complaint",
-          "Paste the customer's words as written. ClariCase hides personal "
-          "details, picks the team and issue, and explains why.")
+    intro("Start with the customer’s story",
+          "Describe the complaint without names or sensitive identifiers. "
+          "ClariCase suggests a team and issue for review.")
     left, right = st.columns([1, 1.05], gap="medium")
 
     with left:
         with st.container(key="card_composer"):
-            html_block(panel_title("Complaint"))
+            html_block(panel_title("New complaint", "01 / INTAKE"))
             with st.form("complaint", border=False):
                 st.text_area(
-                    "What happened?", key="complaint_text", height=250,
+                    "What happened?", key="complaint_text", height=230, max_chars=MAX_TEXT_CHARS,
                     label_visibility="collapsed",
                     placeholder="For example: I was charged an overdraft fee "
                                 "even though I had enough money in my account. "
@@ -548,8 +571,8 @@ def render_single_tab() -> None:
                 note, btn = st.columns([1.4, 1], vertical_alignment="center")
                 with note:
                     html_block(f'<div class="cc-note">{theme.ICON_LOCK}<span>'
-                               f'Personal details become <span class="cc-x">'
-                               f'XXXX</span> before saving</span></div>')
+                               f'Detected identifiers become <span class="cc-x">'
+                               f'XXXX</span>; masking may miss details</span></div>')
                 with btn:
                     st.form_submit_button("Route", type="primary",
                                           icon=":material/arrow_forward:",
@@ -568,11 +591,13 @@ def render_single_tab() -> None:
         elif result["kind"] == "too_short":
             with st.container(key="card_short"):
                 st.warning(f"Please describe the complaint in at least "
-                           f"{MIN_WORDS} words so it can be routed correctly.")
+                           f"{MIN_WORDS} words and at most {MAX_TEXT_CHARS:,} characters.")
         elif result["kind"] == "error":
             with st.container(key="card_error"):
-                st.error("We couldn't save this complaint. Please try again "
-                         "in a moment.")
+                st.error(result.get("message", "We couldn't save this complaint. Your draft is retained; please retry."))
+        elif result["kind"] == "already_saved":
+            st.success("This submission is already saved. Use Track to see the latest reviewed decision.")
+            st.code(result["id"], language=None)
         else:
             with st.container(key="card_result"):
                 render_result(result["record"], result["prediction"])
@@ -590,37 +615,29 @@ def stepper(current: int) -> str:
     return f'<ol class="cc-crumbs" aria-label="Progress">{"".join(items)}</ol>'
 
 
-def run_bulk(df: pd.DataFrame, text_col: str, ref_col: str | None) -> dict:
-    texts = df[text_col].astype(str).tolist()
-    refs = df[ref_col].astype(str).tolist() if ref_col else None
-    model = get_model()
-    progress = st.progress(0.0, text="Routing complaints…")
+@st.cache_resource
+def get_batch_runner():
+    directory = os.getenv("CLARICASE_JOB_DIR")
+    if production() and not directory:
+        raise RuntimeError("Production bulk uploads require a persistent CLARICASE_JOB_DIR")
+    return BatchRunner(directory or Path(__file__).resolve().parent / "data/app/batches")
 
-    def on_progress(done: int, total: int) -> None:
-        if done == total or done % 25 == 0:
-            progress.progress(done / total,
-                              text=f"Routing complaints… {done:,} of {total:,}")
 
-    start = time.perf_counter()
-    records, results, skipped = bulk.route_rows(
-        texts, refs, lambda t: predict(t, model=model), on_progress)
-
-    progress.progress(1.0, text="Saving…")
-    not_saved: set[str] = set()
-    for i in range(0, len(records), SAVE_CHUNK):
-        chunk = records[i:i + SAVE_CHUNK]
-        try:
-            store.add_many(chunk)
-        except Exception:
-            log.exception("bulk save failed")
-            not_saved.update(r["tracking_id"] for r in chunk)
-    for r in results:
-        if r["tracking_id"] in not_saved:
-            r["tracking_id"] = "Not saved"
-    elapsed = time.perf_counter() - start
-    progress.empty()
-    return {"results": results, "skipped": skipped, "elapsed": elapsed,
-            "not_saved": len(not_saved), "total": len(texts)}
+@st.fragment(run_every="2s")
+def render_batch(job_id):
+    runner = get_batch_runner()
+    state = runner.read(job_id)
+    st.progress(state["completed"] / state["total"],
+                text=f"{state['state'].capitalize()}: {state['completed']} of {state['total']} rows")
+    st.caption("Private batch receipt — save this to resume after a restart:")
+    st.code(job_id, language=None)
+    run = batch_summary(state)
+    render_bulk_summary(run)
+    render_bulk_results(run)
+    incomplete = state["state"] != "complete" or any(r["status"] in ("Failed", "Not saved") for r in run["results"])
+    if incomplete and st.button("Resume / retry unfinished rows", key="retry_" + job_id):
+        runner.start(job_id, [], None, predict, store)
+        st.rerun(scope="fragment")
 
 
 def render_bulk_summary(run: dict) -> None:
@@ -629,12 +646,12 @@ def render_bulk_summary(run: dict) -> None:
     auto_pct = f"{s['auto'] / s['routed']:.0%} of routed" if s["routed"] else "—"
     with st.container(key="card_summary"):
         html_block(
-            panel_title("Batch summary", f"Processed in {run['elapsed']:.1f} s")
+            panel_title("Batch summary", f"{len(results):,} of {run['total']:,} row outcomes available")
             + '<div class="cc-stats" style="margin-top:14px">'
             + theme.stat("Routed", f"{s['routed']:,}", f"of {run['total']:,} rows")
-            + theme.stat("Auto-routed", f"{s['auto']:,}", auto_pct)
+            + theme.stat("Automatically classified", f"{s['auto']:,}", auto_pct)
             + theme.stat("Needs review", f"{s['review']:,}", "for a specialist")
-            + theme.stat("Teams", f"{len(s['teams'])}", "of 11")
+            + theme.stat("Failed / unsaved", f"{s['failed']:,}", "see row outcomes")
             + '</div>')
         if s["teams"]:
             top = s["teams"][0][1]
@@ -668,9 +685,9 @@ def render_bulk_results(run: dict) -> None:
                                width="stretch")
         f_col, q_col = st.columns([1.2, 1], vertical_alignment="bottom")
         with f_col:
-            options = {f"All {s['routed']:,}": "all",
+            options = {f"All {len(results):,}": "all",
                        f"Auto-routed {s['auto']:,}": "Routed",
-                       f"Needs review {s['review']:,}": "Under review"}
+                       f"Needs review {s['review']:,}": "Under review", "Failed": "Failed", "Not saved": "Not saved", "Skipped": "Skipped"}
             choice = st.segmented_control(
                 "Filter by status", list(options), default=list(options)[0],
                 key="bulk_filter", label_visibility="collapsed")
@@ -692,9 +709,9 @@ def render_bulk_results(run: dict) -> None:
                 lambda col: col.astype(str).str.lower().str.contains(
                     q, regex=False)).any(axis=1)
             df = df[mask_rows]
-        df = df.assign(confidence=(df["confidence"] * 100).round(0),
-                       status=df["status"].map({"Routed": "Auto-routed",
-                                                "Under review": "Needs review"}))
+        df = df.assign(confidence=(pd.to_numeric(df["confidence"], errors="coerce") * 100).round(0),
+                       status=df["status"].map({"Routed": "Automatically classified",
+                                                "Under review": "Needs review"}).fillna(df["status"]))
         st.dataframe(
             df[["reference", "complaint", "team", "issue", "confidence",
                 "status", "tracking_id"]],
@@ -710,92 +727,51 @@ def render_bulk_results(run: dict) -> None:
                 "status": st.column_config.TextColumn("Status"),
                 "tracking_id": st.column_config.TextColumn("Tracking ID"),
             })
-        st.caption(f"Showing {len(df):,} of {s['routed']:,} routed complaints. "
-                   f"Complaint text is shown with personal details masked.")
+        st.caption(f"Showing {len(df):,} of {len(results):,} input rows. "
+                   f"Detected identifiers are masked; other personal details may remain.")
 
 
 def render_bulk_tab() -> None:
-    head, link = st.columns([3, 1], vertical_alignment="bottom")
-    with head:
-        intro("Bulk upload",
-              f"Upload a CSV with one complaint per row (up to "
-              f"{bulk.MAX_ROWS:,}). Every row is masked, routed and given a "
-              f"tracking ID. Low-confidence rows are marked for review.")
-    with link:
-        st.download_button("CSV template", bulk.TEMPLATE_CSV,
-                           file_name="claricase_template.csv", mime="text/csv",
-                           width="stretch")
-
-    types = ["csv"] + (["xlsx"] if bulk.excel_supported() else [])
-    upload = st.session_state.get("bulk_upload")
+    intro("A whole inbox. One workflow.", f"Upload CSV or XLSX (up to {bulk.MAX_ROWS:,} rows and 10 MB). Every input row receives an outcome.")
     run = st.session_state.get("bulk_run")
-    sig = (upload.name, upload.size) if upload is not None else None
-    if run is not None and run.get("sig") != sig:
-        st.session_state.pop("bulk_run", None)
-        run = None
-    html_block(stepper(1 if upload is None else 2 if run is None else 3))
-
-    left, right = st.columns([1, 1.6], gap="large")
-    with left:
-        with st.container(key="card_file"):
-            html_block(panel_title("File"))
-            st.file_uploader("Upload complaints", type=types, key="bulk_upload",
-                             label_visibility="collapsed")
-            if upload is None:
-                st.caption("Needs a column with the complaint text. A "
-                           "reference column is optional and is kept in the "
-                           "export.")
-                df = None
-            else:
-                try:
-                    df = bulk.read_upload(upload.name, upload.getvalue())
-                except bulk.BulkError as exc:
-                    st.error(str(exc))
-                    df = None
-            if df is not None:
-                html_block(f'<div class="cc-muted"><span class="cc-mono" '
-                           f'style="color:{theme.INK}">{esc(upload.name)}</span>'
-                           f' · {len(df):,} rows · {len(df.columns)} columns'
-                           f'</div>')
-                cols = list(df.columns)
-                guess = bulk.guess_text_column(df)
-                text_col = st.selectbox("Complaint text column", cols,
-                                        index=cols.index(guess))
-                ref_guess = bulk.guess_ref_column(df, text_col)
-                ref_opts = ["(none)"] + [c for c in cols if c != text_col]
-                ref_choice = st.selectbox(
-                    "Your reference column", ref_opts,
-                    index=ref_opts.index(ref_guess) if ref_guess else 0)
-                ref_col = None if ref_choice == "(none)" else ref_choice
-                if st.button(f"Route {len(df):,} complaints", type="primary",
-                             width="stretch"):
-                    out = run_bulk(df, text_col, ref_col)
-                    out["sig"] = sig
-                    st.session_state["bulk_run"] = out
+    with st.container(key="card_bulk_input"):
+        html_block(panel_title("Import complaints", "CSV / XLSX"))
+        st.download_button("CSV template", bulk.TEMPLATE_CSV, file_name="claricase_template.csv", mime="text/csv")
+        types = ["csv", "xlsx"] if bulk.excel_supported() else ["csv"]
+        upload = st.file_uploader("Upload complaints", type=types, key="bulk_upload")
+        if upload is not None:
+            try:
+                df = bulk.read_upload(upload.name, upload.getvalue())
+                columns = list(df.columns)
+                text_col = st.selectbox("Complaint text column", columns, index=columns.index(bulk.guess_text_column(df)))
+                refs = [None] + [c for c in columns if c != text_col]
+                ref_col = st.selectbox("Your reference column", refs, format_func=lambda c: c or "(none)")
+                sig = bulk.upload_signature(upload.getvalue(), text_col, ref_col)
+                if run and run["sig"] != sig:
+                    st.session_state.pop("bulk_run", None)
+                    run = None
+                if st.button(f"Route {len(df):,} complaints", type="primary"):
+                    ids = st.session_state.setdefault("batch_ids", {})
+                    job_id = ids.setdefault(sig, uuid.uuid4().hex)
+                    get_batch_runner().start(job_id, df[text_col].astype(str).tolist(),
+                        df[ref_col].astype(str).tolist() if ref_col else None, predict, store)
+                    st.session_state["bulk_run"] = {"sig": sig, "job_id": job_id}
                     st.rerun()
-                if run is not None:
-                    if run["skipped"]:
-                        n = len(run["skipped"])
-                        st.warning(f"{n:,} row{'s' if n != 1 else ''} skipped: "
-                                   f"fewer than {MIN_WORDS} words.")
-                    if run["not_saved"]:
-                        st.error(f"{run['not_saved']:,} complaints couldn't be "
-                                 f"saved and have no tracking ID. Route the "
-                                 f"file again to retry.")
-
-    with right:
-        if run is None:
-            with st.container(key="card_bulk_empty"):
-                html_block(panel_title("Batch summary")
-                           + '<div class="cc-empty">No file routed yet. A '
-                             'summary by team, every routed row with its '
-                             'tracking ID, and a CSV export will appear '
-                             'here.</div>')
-        else:
-            render_bulk_summary(run)
-
-    if run is not None:
-        render_bulk_results(run)
+            except (bulk.BulkError, ValueError, RuntimeError) as exc:
+                st.session_state.pop("bulk_run", None)
+                run = None
+                st.error(str(exc))
+    with st.expander("Resume a previous batch"):
+        receipt = st.text_input("Private batch receipt", max_chars=32)
+        if st.button("Open batch"):
+            try:
+                get_batch_runner().read(receipt)
+                st.session_state["resumed_batch"] = receipt
+            except (ValueError, FileNotFoundError):
+                st.error("Batch receipt not found.")
+    active_job = run["job_id"] if run else st.session_state.get("resumed_batch")
+    if active_job:
+        render_batch(active_job)
 
 
 # ---------------------------------------------------------------- track
@@ -806,6 +782,13 @@ def handle_track() -> None:
         st.session_state["track_result"] = None
         return
     tracking_id = normalise_tracking_id(raw)
+    client = getattr(st.context, "ip_address", None) or "local"
+    if not track_limits.allow(client):
+        st.session_state["track_result"] = {"kind": "error"}
+        return
+    if production() and len(tracking_id) < 29:
+        st.session_state["track_result"] = {"kind": "not_found", "id": "provided"}
+        return
     try:
         found = store.get(tracking_id)
     except Exception:
@@ -821,24 +804,24 @@ def timeline(found: dict, submitted: str) -> str:
     route = found.get("route")
     team = esc(found["team_name"])
     conf = found.get("confidence")
-    conf_txt = f"{conf:.0%} confidence" if conf is not None else ""
+    conf_txt = f"{conf:.0%} original model confidence" if conf is not None else ""
     steps = [("Received", submitted, done),
-             ("Personal details masked", "Before saving", done)]
+             ("Detected identifiers masked", "Some details may remain", done)]
     if route == "auto":
-        steps += [("Auto-routed", conf_txt, done),
-                  (f"With the {team}", "Awaiting the team's response", done)]
+        steps += [("Automatically classified", conf_txt, done),
+                  (f"Suggested: {team}", "No external delivery confirmed", done)]
     elif route == "review" and found.get("status") == "Assigned":
         reviewed = found.get("reviewed_at")
         when = (f"{datetime.fromisoformat(str(reviewed)):%b %d, %Y, %H:%M} UTC"
                 if reviewed else "")
         steps += [("Sent for specialist review", conf_txt, done),
                   ("Reviewed by a specialist", when, done),
-                  (f"With the {team}", "Awaiting the team's response", done)]
+                  (f"Suggested: {team}", "No external delivery confirmed", done)]
     elif route == "review":
         steps += [("Sent for specialist review", conf_txt, done),
                   ("Team confirmed", f"Most likely the {team}", todo)]
     else:
-        steps += [(f"With the {team}", "", done)]
+        steps += [(f"Suggested: {team}", "No external delivery confirmed", done)]
     items = []
     for i, (title, sub, color) in enumerate(steps):
         last = i == len(steps) - 1
@@ -854,15 +837,19 @@ def timeline(found: dict, submitted: str) -> str:
 
 
 def render_track_tab() -> None:
-    intro("Track a complaint",
+    intro("Pick up where you left off",
           "Enter the tracking ID shown after submission or in the bulk export.")
-    form_col, _ = st.columns([1.2, 1])
+    form_col, help_col = st.columns([1.2, 1])
+    with help_col:
+        html_block('<div class="cc-hint"><b>A receipt, not a public case file.</b><br>Your tracking ID reveals the current team, issue and review status. The complaint text stays in the reviewer workspace.</div>')
     with form_col, st.container(key="card_track_form"):
+        html_block(panel_title("Find your complaint", "PRIVATE LOOKUP"))
+        st.caption("Use the receipt saved after submission. Keep it private.")
         with st.form("track", border=False):
             c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
             with c1:
                 st.text_input("Tracking ID", key="tracking_input",
-                              placeholder="CC-XXXXXX",
+                              placeholder="Your private CC- tracking ID", max_chars=80,
                               label_visibility="collapsed")
             with c2:
                 st.form_submit_button("Look up", type="primary",
@@ -905,20 +892,20 @@ def render_track_tab() -> None:
             html_block('<div class="cc-label">Why this team</div>')
             st.write(summary or "No explanation is available for this "
                                 "complaint.")
-            with st.expander("Complaint text"):
-                st.write(found["complaint_text"])
-                st.caption("Personal details are shown as XXXX.")
+            st.caption("For privacy, complaint text is available only to reviewers.")
+            if found.get("issue_status") == "unresolved":
+                st.info("The issue still requires specialist review.")
 
 
 # ---------------------------------------------------------------- page
 def reset_on_tab_change() -> None:
-    for key in ("submit_result", "track_result", "pending_text"):
-        st.session_state.pop(key, None)
-    st.session_state["complaint_text"] = ""
-    st.session_state["tracking_input"] = ""
+    # Preserve drafts and results across navigation.
+    pass
 
 
 html_block(theme.top_bar())
+html_block(theme.workspace_hero())
+html_block('<div class="cc-pipeline"><i aria-hidden="true"></i>Active pipeline: ' + esc(pipeline_name()) + '</div>')
 
 single_tab, bulk_tab, track_tab = st.tabs(
     ["Single complaint", "Bulk upload", "Track"],
@@ -931,7 +918,7 @@ with bulk_tab:
 with track_tab:
     render_track_tab()
 
-html_block('<div class="cc-footer"><span>Clear-cut complaints are routed '
-           'automatically; the rest go to a specialist for review.</span>'
+html_block('<div class="cc-footer"><span>Clear-cut complaints are classified '
+           'automatically; flagged decisions await specialist review.</span>'
            f'<span>{"" if store.persistent else "Local mode: complaints are "
                     "saved on this machine only · "}ClariCase</span></div>')

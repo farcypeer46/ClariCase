@@ -27,9 +27,6 @@ def _coerce_to_valid(text: str, valid: list[str]) -> str:
     stripped = (text or "").strip()
     if stripped in valid:
         return stripped
-    for v in valid:
-        if v in stripped:
-            return v
     return "UNK"
 
 

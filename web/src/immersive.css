@@ -1,0 +1,327 @@
+/* The canvas stays live through chapter travel; copy reveals on arrival. */
+.chapter[data-arrived="false"]:not([data-instant="true"])
+  .kinetic-title
+  .line-mask
+  > span,
+.chapter[data-arrived="false"]:not([data-instant="true"]) .arrival-description,
+.chapter[data-arrived="false"]:not([data-instant="true"]) .begin-button,
+.chapter[data-arrived="false"]:not([data-instant="true"]) .writing-side-note {
+  animation-play-state: paused;
+}
+.chapter[data-arrived="true"] .kinetic-title .line-mask > span {
+  animation-play-state: running;
+}
+.decode-text {
+  display: inline-block;
+  position: relative;
+  vertical-align: bottom;
+}
+.decode-measure {
+  visibility: hidden;
+}
+.decode-visual {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.scene-loading {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: 108px;
+  transform: translateX(-50%);
+  width: min(360px, 80vw);
+  padding: 14px 18px;
+  border: 1px solid #d6c9fa40;
+  border-radius: 14px;
+  background: #0b0d15e6;
+  pointer-events: none;
+  transition: opacity 0.45s;
+}
+.scene-loading.is-complete {
+  opacity: 0;
+}
+.scene-loading [role="progressbar"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.scene-loading strong {
+  font: 28px var(--font-mono, monospace);
+  color: #ede5ff;
+}
+.scene-loading strong small {
+  font-size: 11px;
+  color: #b0a6c4;
+}
+.scene-loading span {
+  max-width: 180px;
+  color: #cdc8d7;
+  font-size: 13px;
+}
+.loader-track {
+  height: 1px;
+  margin-bottom: 10px;
+  background: #d6c9fa25;
+}
+.loader-track i {
+  display: block;
+  height: 100%;
+  background: #d6c9fa;
+  transform-origin: left;
+  transition: transform 0.2s;
+  box-shadow: 0 0 8px #bba0ff;
+}
+.lens-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.lens-cursor[data-active="true"] {
+  opacity: 1;
+}
+.lens-cursor i {
+  display: block;
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #e1d4ff70;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 12px #e6d4ff10,
+    0 0 16px #c5a9ff14;
+  transition:
+    width 0.2s,
+    height 0.2s,
+    border-radius 0.2s;
+}
+.lens-cursor[data-magnetic="true"] i {
+  width: var(--lens-width);
+  height: var(--lens-height);
+  border-radius: 16px;
+  border-color: #e1d4ff90;
+}
+.object-handoff {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 80px;
+  height: 80px;
+  z-index: 120;
+  opacity: 0;
+  pointer-events: none;
+}
+.object-handoff img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 0 18px #d1b4ff80);
+}
+.sound-volume {
+  display: flex;
+  width: 70px;
+  align-items: center;
+}
+.sound-volume input {
+  width: 100%;
+  accent-color: #d6c9fa;
+}
+.atlas-data-legend {
+  position: relative;
+  font-size: 12px !important;
+  line-height: 1.5 !important;
+  max-width: 470px;
+  color: #c1b7cf !important;
+  min-height: 4.5em;
+}
+.atlas-legend-measure {
+  display: block;
+  visibility: hidden;
+}
+.atlas-legend-content {
+  position: absolute;
+  inset: 0;
+}
+.atlas-data-legend small {
+  display: block;
+  font-size: 11px;
+  color: #a49cb2;
+}
+.spatial-node-title .activity-count {
+  font-size: 11px;
+  color: #baadce;
+  display: block;
+  margin-top: 4px;
+  line-height: 1.3;
+  min-height: 1.3em;
+  padding-top: 0;
+  font-family: inherit;
+  letter-spacing: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 701px) {
+  .phase-atlas:not(.is-focused) .spatial-node {
+    width: 230px;
+    height: 58px;
+    box-sizing: border-box;
+    white-space: normal;
+  }
+  .phase-atlas:not(.is-focused) .spatial-node-title {
+    flex: 1;
+    min-width: 0;
+  }
+}
+.is-workspace .modal-backdrop {
+  background: #08090c25;
+  perspective: 1400px;
+}
+.is-workspace .modal {
+  background: linear-gradient(120deg, #11121bd6, #11131ab8 65%, #201a2dd1);
+  animation: glass-arrive 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.is-workspace.workspace-leaving .modal {
+  /* The exit captures the current pose with Web Animations; an entrance
+     declaration must never win the cascade while the panel is leaving. */
+  animation: none;
+  pointer-events: none;
+}
+.is-workspace .ws-page {
+  animation-duration: 0.36s;
+}
+.is-workspace .ws-ops-figures > div {
+  animation-duration: 0.36s;
+}
+.is-workspace .ws-ops-teams li {
+  animation: none;
+}
+.is-workspace .ws-ops-team-count {
+  font-variant-numeric: tabular-nums;
+}
+.workspace-open
+  :is(.spatial-labels, .moon-controls, .result-destination, .result-runner) {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.is-workspace .workspace-glass-frame i {
+  display: block;
+}
+@keyframes glass-arrive {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 45px, -110px) rotateX(5deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-workspace .modal {
+    animation: none;
+  }
+  .lens-cursor,
+  .object-handoff {
+    display: none;
+  }
+}
+.motion-reduced .is-workspace .modal {
+  animation: none;
+}
+
+.is-behind-workspace
+  :is(.spatial-labels, .moon-controls, .result-destination, .result-runner) {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Captions grow with all three lines in a focused destination. */
+.signal-scene.is-focused .spatial-node.is-selected {
+  height: auto;
+  min-height: 84px;
+  box-sizing: border-box;
+}
+.atlas-legend-compact {
+  display: none;
+}
+@media (max-width: 700px) {
+  /* A scrollable gallery keeps the existing 3D artwork and counts readable. */
+  .experience.phase-atlas:has(.signal-scene:not(.is-focused)),
+  .experience.phase-atlas:has(.signal-scene:not(.is-focused))
+    .experience-content {
+    min-height: 1510px;
+  }
+  .experience.phase-atlas .signal-scene.phase-atlas:not(.is-focused) {
+    position: absolute;
+    height: 1510px;
+    bottom: auto;
+  }
+  .phase-atlas:not(.is-focused) .spatial-node {
+    width: calc(50vw - 24px);
+    max-width: 185px;
+    min-height: 70px;
+    box-sizing: border-box;
+    align-items: center;
+  }
+  .phase-atlas:not(.is-focused) .spatial-node-title {
+    flex: 1;
+    min-width: 0;
+  }
+  .phase-atlas:not(.is-focused) .decode-text {
+    display: block;
+    width: 100%;
+  }
+  .phase-atlas:not(.is-focused) .decode-visual {
+    white-space: normal;
+  }
+  .spatial-node-title .activity-count {
+    white-space: normal;
+  }
+  .atlas-data-legend {
+    min-height: 3em;
+  }
+  .atlas-legend-measure,
+  .atlas-legend-content {
+    display: none;
+  }
+  .atlas-legend-compact {
+    display: block;
+  }
+}
+@media (min-width: 701px) and (max-width: 1799px) {
+  .ws-ops-teams ol {
+    display: flex;
+    overflow-x: auto;
+    gap: 12px;
+    padding-bottom: 10px;
+    scroll-snap-type: x proximity;
+  }
+  .ws-ops-teams li {
+    flex: 0 0 140px;
+    box-sizing: border-box;
+    scroll-snap-align: start;
+  }
+}
+@media (max-width: 700px) {
+  .experience.phase-atlas .atlas-list-button {
+    position: absolute;
+    top: 210px;
+    right: 0;
+    bottom: auto;
+  }
+}
+@media (max-width: 700px) {
+  .chapter-atlas:has(.atlas-detail) .atlas-data-legend {
+    visibility: hidden;
+  }
+}

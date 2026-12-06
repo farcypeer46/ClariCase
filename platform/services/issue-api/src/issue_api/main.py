@@ -1,14 +1,17 @@
 """Standalone issue service; no encoder, training data, or GPU required."""
 import asyncio
 import uuid
+import os
 from contextlib import asynccontextmanager
 
 import httpx
+from claricase_platform_shared.security import RequestBoundary
 import structlog
 from fastapi import FastAPI, HTTPException, Request
 from prometheus_client import Counter, Histogram
 
 from claricase_platform_shared.contracts import PredictResponse
+from claricase_platform_shared.privacy import mask
 from claricase_platform_shared.logging import bind_request_id, configure_logging
 from claricase_platform_shared.telemetry import setup_observability
 from issue_api.catalog import Catalog
@@ -35,6 +38,7 @@ def create_app(settings: Settings | None = None, *, transport=None) -> FastAPI:
             yield
 
     app = FastAPI(title="ClariCase product-conditioned issue API", lifespan=lifespan)
+    app.add_middleware(RequestBoundary)
     setup_observability(app, service_name="issue-api")
 
     @app.get("/healthz")
@@ -85,6 +89,7 @@ def create_app(settings: Settings | None = None, *, transport=None) -> FastAPI:
 
     @app.post("/predict", response_model=ProductIssueResponse)
     async def predict(body: ComplaintRequest, request: Request):
+        body = body.model_copy(update={"text": mask(body.text)})
         cfg = request.app.state.settings
         if not cfg.product_url:
             raise HTTPException(503, "product_service_not_configured")
@@ -93,7 +98,8 @@ def create_app(settings: Settings | None = None, *, transport=None) -> FastAPI:
         try:
             upstream = await asyncio.wait_for(request.app.state.client.post(
                 cfg.product_url.rstrip("/") + "/predict",
-                json={"text": body.text, "request_id": rid}, timeout=cfg.product_timeout_s),
+                json={"text": body.text, "request_id": rid},
+                headers=({"Authorization": "Bearer " + os.environ["CLARICASE_SERVICE_TOKEN"]} if os.getenv("CLARICASE_SERVICE_TOKEN") else {}), timeout=cfg.product_timeout_s),
                 timeout=cfg.product_timeout_s)
             upstream.raise_for_status()
             prediction = PredictResponse.model_validate(upstream.json())
@@ -105,9 +111,24 @@ def create_app(settings: Settings | None = None, *, transport=None) -> FastAPI:
             raise HTTPException(504, "product_provider_timeout")
         except (httpx.HTTPError, ValueError):
             raise HTTPException(502, "invalid_product_response")
-        result = await classify(ClassifyRequest(text=body.text, team=prediction.team,
-                                               request_id=rid), request)
+        try:
+            result = await classify(ClassifyRequest(text=body.text, team=prediction.team,
+                                                   request_id=rid), request)
+        except HTTPException as exc:
+            if exc.status_code not in (502, 503, 504):
+                raise
+            return ProductIssueResponse(team_prediction=prediction, issue_error=str(exc.detail))
         return ProductIssueResponse(team_prediction=prediction, issue_result=result)
+
+    @app.post("/route", response_model=PredictResponse)
+    async def route(body: ComplaintRequest, request: Request):
+        combined = await predict(body, request)
+        return combined.team_prediction.model_copy(update={
+            "top_issues": [], "auto_route": False, "review_required": True,
+            "issue_result": (combined.issue_result.model_dump() if combined.issue_result else
+                             {"status": "unavailable", "review_required": True, "reason": combined.issue_error}),
+            "scenario": "assisted",
+        })
 
     return app
 

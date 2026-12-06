@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from claricase_platform_shared.contracts import PredictRequest, PredictResponse
 from claricase_platform_shared.logging import bind_request_id
+from claricase_platform_shared.privacy import mask
 
 router = APIRouter()
 log = structlog.get_logger(__name__)
@@ -29,19 +30,33 @@ async def healthz(request: Request) -> dict[str, str]:
             return {"status": "ok"}
     except httpx.HTTPError:
         pass
-    raise HTTPException(status_code=503, detail="primary_unreachable")
+    if settings.fallback_url:
+        try:
+            r = await client.get(f"{settings.fallback_url}/healthz", timeout=2.0)
+            if r.status_code == 200:
+                return {"status": "degraded", "serving": "fallback"}
+        except httpx.HTTPError:
+            pass
+    raise HTTPException(status_code=503, detail="models_unreachable")
 
 
 async def _call_model(client: httpx.AsyncClient, url: str, payload: dict,
-                      timeout: float) -> httpx.Response | None:
+                      timeout: float, path: str = "/predict") -> httpx.Response | None:
     """POST /predict to one model service; None if it is down (timeout,
     connection error or 5xx). 4xx responses are returned: the request itself
     was rejected, so retrying on another model would not help."""
     try:
-        resp = await client.post(f"{url}/predict", json=payload, timeout=timeout)
+        resp = await client.post(f"{url}{path}", json=payload, timeout=timeout)
     except httpx.HTTPError:
         return None
-    return None if resp.status_code >= 500 else resp
+    if resp.status_code >= 500:
+        return None
+    if 200 <= resp.status_code < 300:
+        try:
+            PredictResponse.model_validate(resp.json())
+        except ValueError:
+            return None
+    return resp
 
 
 @router.post("/predict")
@@ -54,10 +69,11 @@ async def predict(body: PredictRequest, request: Request) -> JSONResponse:
 
     payload = body.model_dump()
     payload["request_id"] = rid
+    payload["text"] = mask(body.text)
 
     served_by = "primary"
     resp = await _call_model(client, settings.primary_url, payload,
-                             settings.primary_timeout_s)
+                             settings.primary_timeout_s, settings.primary_path)
     if resp is None and settings.fallback_url:
         log.warning("primary_unhealthy_using_fallback",
                     fallback_url=settings.fallback_url)
@@ -79,8 +95,11 @@ async def predict(body: PredictRequest, request: Request) -> JSONResponse:
         validated = PredictResponse(**resp.json())
         return JSONResponse(status_code=resp.status_code,
                             content=validated.model_dump(), headers=headers)
-    return JSONResponse(status_code=resp.status_code, content=resp.json(),
-                        headers=headers)
+    try:
+        content = resp.json()
+    except ValueError:
+        content = {"error_code": "upstream_rejected_request", "request_id": rid}
+    return JSONResponse(status_code=resp.status_code, content=content, headers=headers)
 
 
 AGENT_TOKEN_HEADER = "X-ClariCase-Agent-Token"

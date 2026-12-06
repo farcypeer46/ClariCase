@@ -24,7 +24,9 @@ from src.app.admin_common import (check_access, get_store, html_block, load,
                                   nav, nav_slot)
 from src.app.bulk import issue_name
 from src.app.highlight import highlight
-from src.app.storage import REVIEW_NOTE_MAX
+from src.app.storage import REVIEW_NOTE_MAX, ReviewConflict
+from src.app.taxonomy import issue_catalog
+from src.app.settings import business_timezone
 from src.app.theme import esc, stat
 
 st.set_page_config(page_title="ClariCase · Review", page_icon=":material/fact_check:",
@@ -46,9 +48,13 @@ def table_key() -> str:
     return f"queue_{st.session_state.get('queue_version', 0)}"
 
 
-def assign(tracking_id: str, team_id: str, team_name: str, note: str) -> None:
+def assign(tracking_id: str, team_id: str, team_name: str, note: str, issue_id: str, version: int) -> None:
     try:
-        store.assign(tracking_id, team_id, team_name, note)
+        store.assign(tracking_id, team_id, team_name, note, issue_id=issue_id,
+                     reviewer=st.session_state.get("reviewer", "shared admin"), expected_version=version)
+    except ReviewConflict:
+        st.session_state["assign_msg"] = ("error", "Another reviewer changed this complaint. Refresh and review the latest decision.")
+        return
     except Exception:
         st.session_state["assign_msg"] = ("error", "We couldn't save that "
                                           "assignment. Please try again.")
@@ -60,7 +66,7 @@ def assign(tracking_id: str, team_id: str, team_name: str, note: str) -> None:
 
 
 # ---------------------------------------------------------------- page
-html_block(theme.top_bar("Admin"))
+html_block(theme.top_bar("Review"))
 nav_area = nav_slot()
 
 if not check_access(store):
@@ -72,19 +78,28 @@ except Exception:
     st.error("We couldn't load complaints from storage. Please try again.")
     st.stop()
 
-waiting_all = eda.pending_review(data)
-nav(nav_area, len(waiting_all))
 
 head, refresh = st.columns([4, 1], vertical_alignment="bottom")
 with head:
     html_block('<div class="cc-h1">Review queue</div>'
                '<div class="cc-sub">Complaints the model wasn\'t sure about. '
-               'Read each one, pick the team, and assign it. The customer sees '
+               'Read the complaint, confirm its team and issue, then save the review. The customer sees '
                'the new team on the Track tab.</div>')
 with refresh:
     if st.button("Refresh", width="stretch"):
         load.clear()
         st.rerun()
+
+with st.container(key="card_queue_filters"):
+    filter_col, page_col = st.columns([3, 1])
+    with filter_col:
+        queue_team = st.selectbox("Filter pending team", [None] + list(team_names()),
+                                  format_func=lambda t: team_names().get(t, "All teams"))
+    with page_col:
+        page = int(st.number_input("Queue page", min_value=1, value=1, step=1))
+pending_rows, pending_total = store.pending_page((page - 1) * QUEUE_SHOWN, QUEUE_SHOWN, queue_team)
+waiting_all = eda.to_frame(pending_rows)
+nav(nav_area, pending_total)
 
 msg = st.session_state.pop("assign_msg", None)
 if msg:
@@ -93,18 +108,18 @@ if msg:
 names = team_names()
 assigned = (data[data["status"] == "Assigned"] if not data.empty
             else data)
-today = datetime.now(timezone.utc).date()
+today = datetime.now(business_timezone()).date()
 changed = (assigned["team_id"] != assigned["model_team_id"]).sum() \
     if not assigned.empty else 0
-assigned_today = (assigned["reviewed_at"].dt.date == today).sum() \
+assigned_today = (assigned["reviewed_at"].dt.tz_convert(business_timezone()).dt.date == today).sum() \
     if not assigned.empty else 0
 
 with st.container(key="card_review_stats"):
     html_block(
         '<div class="cc-stats">'
-        + stat("Waiting", f"{len(waiting_all):,}", "to assign")
-        + stat("Assigned today", f"{assigned_today:,}", f"{today:%b %d, %Y}")
-        + stat("Assigned in total", f"{len(assigned):,}", "by an admin")
+        + stat("Waiting", f"{pending_total:,}", "to assign")
+        + stat("Assigned today", f"{assigned_today:,}", f"{today:%b %d, %Y} {business_timezone()}")
+        + stat("Assigned in recent records", f"{len(assigned):,}", "by an admin")
         + stat("Team changed", f"{changed / len(assigned):.0%}"
                if len(assigned) else "—", "admin picked a different team")
         + '</div>')
@@ -117,16 +132,10 @@ with left, st.container(key="card_review_queue"):
                '<div class="cc-muted" style="margin-top:8px">Least confident '
                'first. Select a row to review it.</div>')
     if waiting_all.empty:
-        st.caption("Nothing waiting. Every flagged complaint has a team.")
+        st.caption("No pending complaints on this page. Use an earlier page if needed.")
         selected = None
     else:
-        model_teams = sorted(waiting_all["team_name"].unique())
-        pick = st.multiselect("Model's team", model_teams,
-                              placeholder="All teams",
-                              label_visibility="collapsed")
-        queue = waiting_all[waiting_all["team_name"].isin(pick)] if pick \
-            else waiting_all
-        queue = queue.head(QUEUE_SHOWN).reset_index(drop=True)
+        queue = waiting_all.reset_index(drop=True)
         event = st.dataframe(
             queue.assign(confidence=(queue["confidence"] * 100).round(0))[
                 ["tracking_id", "confidence", "team_name", "issue",
@@ -144,7 +153,7 @@ with left, st.container(key="card_review_queue"):
             })
         rows = event.selection.rows
         selected = queue.iloc[rows[0] if rows else 0] if len(queue) else None
-        st.caption(f"Showing {len(queue):,} of {len(waiting_all):,}"
+        st.caption(f"Showing page {page}, {len(queue):,} of {pending_total:,} pending"
                    + ("" if rows or selected is None
                       else " · the first row is open"))
 
@@ -179,11 +188,11 @@ with right, st.container(key="card_review_detail"):
         label_of = {**names, selected["team_id"]: selected["team_name"]}
         default = ids.index(selected["team_id"]) \
             if selected["team_id"] in ids else 0
+        team_id = st.selectbox("Assign to", ids, index=default, key=f"team_{tid}",
+                               format_func=lambda t: label_of.get(t, t))
+        issues = {iid: entry["label"] for iid, entry in issue_catalog().items() if entry["team_id"] == team_id}
         with st.form(f"assign_{tid}", border=False):
-            team_id = st.selectbox(
-                "Assign to", ids, index=default,
-                format_func=lambda t: label_of.get(t, t)
-                + ("  (model's suggestion)" if t == selected["team_id"] else ""))
+            issue_id = st.selectbox("Confirm issue", list(issues), format_func=lambda i: issues[i], index=None)
             note = st.text_area("Note (optional)", key=f"note_{tid}",
                                 max_chars=REVIEW_NOTE_MAX, height=80,
                                 placeholder="Why this team, for the record")
@@ -191,8 +200,11 @@ with right, st.container(key="card_review_detail"):
                                        icon=":material/check:",
                                        width="stretch")
         if go:
-            assign(tid, team_id, label_of.get(team_id, team_id), note)
-            st.rerun()
+            if not issue_id:
+                st.error("Select the issue before confirming the decision.")
+            else:
+                assign(tid, team_id, label_of.get(team_id, team_id), note, issue_id, int(selected["version"]))
+                st.rerun()
         st.caption("Assigning marks the complaint as Assigned and keeps the "
                    "model's original suggestion on record.")
 

@@ -7,12 +7,15 @@ from __future__ import annotations
 import hmac
 import html
 import os
+import time
 
 import streamlit as st
 from streamlit.errors import StreamlitAPIException
 
 from src.app import eda, routes
 from src.app.storage import make_store
+from src.app.settings import production
+from src.app.security import login_limits
 
 CACHE_TTL_S = 60
 
@@ -46,30 +49,44 @@ def admin_password() -> str | None:
 
 
 def check_access(store) -> bool:
-    if st.session_state.get("admin_ok"):
+    now = time.time()
+    if st.session_state.get("admin_ok") and now < st.session_state.get("admin_expires", 0):
+        st.caption("Signed in as " + st.session_state.get("reviewer", "reviewer"))
+        if st.button("Sign out", key="admin_logout"):
+            for key in ("admin_ok", "admin_expires", "reviewer"):
+                st.session_state.pop(key, None)
+            st.rerun()
         return True
+    st.session_state.pop("admin_ok", None)
     password = admin_password()
-    if password is None:
-        if not store.persistent:
-            return True                 # local mode: data stays on this machine
-        st.error("The admin pages are turned off: no admin password is "
-                 "configured. Add `[admin] password = \"...\"` to the app's "
-                 "secrets.")
+    try:
+        users = dict(st.secrets["admin"]["users"])
+    except (KeyError, FileNotFoundError, TypeError):
+        users = {}
+    if production() and not users:
+        st.error("Production requires named reviewer accounts in admin.users.")
         return False
-    _, mid, _ = st.columns([1, 1.2, 1])
-    with mid, st.container(key="card_login"):
-        html_block('<div class="cc-ph">Admin sign-in</div><div '
-                   'class="cc-muted" style="margin-top:10px">Enter the admin '
-                   'password to view complaints.</div>')
-        with st.form("admin_login", border=False):
-            entered = st.text_input("Password", type="password")
-            ok = st.form_submit_button("Sign in", type="primary",
-                                       width="stretch")
-        if ok:
-            if hmac.compare_digest(entered.encode(), password.encode()):
-                st.session_state["admin_ok"] = True
-                st.rerun()
-            st.error("Incorrect password.")
+    if not password and not users:
+        if not production() and os.getenv("CLARICASE_ALLOW_LOCAL_ADMIN") == "true":
+            st.session_state["reviewer"] = "local development reviewer"
+            st.warning("Local development access; do not expose this server publicly.")
+            return True
+        st.error("Admin access requires configured credentials.")
+        return False
+    with st.form("admin_login", border=False):
+        username = st.text_input("Username") if users else "shared admin"
+        entered = st.text_input("Password", type="password")
+        ok = st.form_submit_button("Sign in", type="primary")
+    if ok:
+        address = getattr(st.context, "ip_address", None) or "unknown"
+        if not login_limits.allow(address):
+            st.error("Too many attempts. Try again in five minutes.")
+            return False
+        expected = users.get(username, "") if users else password
+        if expected and hmac.compare_digest(entered.encode(), str(expected).encode()):
+            st.session_state.update(admin_ok=True, admin_expires=now + 1800, reviewer=username)
+            st.rerun()
+        st.error("Incorrect credentials.")
     return False
 
 
@@ -80,7 +97,7 @@ def nav_slot():
                         horizontal_alignment="right")
 
 
-_ROUTES = {"admin.py": routes.admin, "review.py": routes.review}
+_ROUTES = {"admin.py": routes.admin, "review.py": routes.review, "complaints.py": routes.complaints}
 
 
 def page_link(page: str, label: str, icon: str | None = None) -> None:

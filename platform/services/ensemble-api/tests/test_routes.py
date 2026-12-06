@@ -329,3 +329,17 @@ def test_predict_explanation_unavailable_when_disabled(client):
     client.app.state.explain_store = None
     body = client.post("/predict", json={"text": TEXT}).json()
     assert body["explanation_status"] == "unavailable"
+
+@respx.mock
+def test_unparsed_reply_never_rescues_review(agentic_client):
+    _contested()
+    agentic_client.app.state.rescue_threshold = 0.0
+    def unparsed(request):
+        payload = json.loads(request.read())
+        return httpx.Response(200, json={"model_name": "mock", "model_version": "v",
+            "task": payload["task"], "choice": payload["candidates"][0],
+            "parsed": False, "cached": False, "request_id": "r", "latency_ms": 1})
+    respx.post(f"{AG}/choose").mock(side_effect=unparsed)
+    result = agentic_client.post("/predict", json={"text": TEXT}).json()
+    assert result["auto_route"] is False
+    assert "rescued" not in result["agentic"]

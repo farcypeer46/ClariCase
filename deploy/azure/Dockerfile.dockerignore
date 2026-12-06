@@ -1,0 +1,11 @@
+.git
+.venv*
+**/node_modules
+**/__pycache__
+**/*.pyc
+.env*
+**/.env*
+**/*credentials*
+**/ssh-key*
+data/app
+*.tar.gz

@@ -20,5 +20,15 @@ if ROOT not in sys.path:
 import streamlit as st  # noqa: E402
 
 from src.app import routes  # noqa: E402
+from src.app.settings import production
+import os
+
+if production():
+    required = ("CLARICASE_PRODUCT_URL", "CLARICASE_ISSUE_URL", "CLARICASE_SERVICE_TOKEN", "CLARICASE_JOB_DIR")
+    missing = [key for key in required if not os.getenv(key)]
+    if missing:
+        st.error("Production configuration missing: " + ", ".join(missing))
+        st.stop()
+
 
 st.navigation(routes.all_pages(), position="hidden").run()

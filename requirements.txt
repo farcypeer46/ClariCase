@@ -10,3 +10,7 @@ supabase
 pydantic>=2
 httpx
 langchain-groq
+
+-e ./platform/shared
+
+-e ./platform/services/issue-api

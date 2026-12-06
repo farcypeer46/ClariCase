@@ -1,0 +1,145 @@
+{
+  "T01": {
+    "triangles": 18460,
+    "draw_groups": 10,
+    "bytes": 415656,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "Score5",
+      "Score4",
+      "Score3",
+      "Score2",
+      "Score1",
+      "Score0",
+      "Champagne",
+      "Glass",
+      "Titanium"
+    ]
+  },
+  "T02": {
+    "triangles": 12428,
+    "draw_groups": 5,
+    "bytes": 268004,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "Champagne",
+      "Wax",
+      "Glass",
+      "FrostedGlass"
+    ]
+  },
+  "T03": {
+    "triangles": 45988,
+    "draw_groups": 4,
+    "bytes": 1398780,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "Champagne",
+      "Lacquer",
+      "Titanium"
+    ]
+  },
+  "T04": {
+    "triangles": 37096,
+    "draw_groups": 6,
+    "bytes": 733276,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "GlowLilac",
+      "LilacGlass",
+      "Titanium",
+      "Steel",
+      "Champagne"
+    ]
+  },
+  "T05": {
+    "triangles": 16970,
+    "draw_groups": 3,
+    "bytes": 364844,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Champagne",
+      "LilacGlass",
+      "Chrome"
+    ]
+  },
+  "T06": {
+    "triangles": 6628,
+    "draw_groups": 6,
+    "bytes": 161828,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "Titanium",
+      "Steel",
+      "WindowLight",
+      "Glass",
+      "Champagne"
+    ]
+  },
+  "T07": {
+    "triangles": 13648,
+    "draw_groups": 4,
+    "bytes": 312884,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Champagne",
+      "SmokedGlass",
+      "Chrome",
+      "Lacquer"
+    ]
+  },
+  "T08": {
+    "triangles": 30100,
+    "draw_groups": 6,
+    "bytes": 584628,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Rubber",
+      "Chrome",
+      "Steel",
+      "Champagne",
+      "LilacGlass",
+      "SatinLilac"
+    ]
+  },
+  "T09": {
+    "triangles": 26296,
+    "draw_groups": 3,
+    "bytes": 519392,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "GlowSand",
+      "Chrome",
+      "Glass"
+    ]
+  },
+  "T10": {
+    "triangles": 16388,
+    "draw_groups": 3,
+    "bytes": 369308,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "SatinLilac",
+      "Chrome",
+      "FrostedGlass"
+    ]
+  },
+  "T11": {
+    "triangles": 20404,
+    "draw_groups": 5,
+    "bytes": 506748,
+    "source": "art/blender/space_objects.py",
+    "materials": [
+      "Chrome",
+      "Champagne",
+      "Glass",
+      "LilacGlass",
+      "Steel"
+    ]
+  }
+}

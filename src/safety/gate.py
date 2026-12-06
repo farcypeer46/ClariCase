@@ -28,7 +28,8 @@ If the judge fails (timeout, bad reply), `fail_closed` decides: False (the
 default) lets the complaint through and records `judge_error`; True blocks it
 with the category `safety_check_unavailable`.
 
-The gate is not wired into the app or the platform services yet.
+The intake orchestration uses deterministic findings as review flags. It does
+not discard complaints for profanity and does not use a judge to establish truth.
 """
 from __future__ import annotations
 

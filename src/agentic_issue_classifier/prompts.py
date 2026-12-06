@@ -9,7 +9,9 @@ from src.agentic_issue_classifier.retriever import FewShotExample
 
 def _truncate(text: str, limit: int = MAX_COMPLAINT_CHARS) -> str:
     text = (text or "").strip().replace("\n", " ")
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    if len(text) > limit:
+        raise ValueError("Complaint exceeds configured context budget; do not silently truncate")
+    return text
 
 
 def _candidate_block(team_id: str) -> str:

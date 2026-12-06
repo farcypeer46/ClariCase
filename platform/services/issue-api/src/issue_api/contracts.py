@@ -75,6 +75,7 @@ class IssueResult(Decision):
 
 class ProductIssueResponse(BaseModel):
     team_prediction: PredictResponse
-    issue_result: IssueResult
+    issue_result: IssueResult | None = None
+    issue_error: str | None = None
     # The LLM is not calibrated for autonomous routing yet.
     review_required: bool = True
