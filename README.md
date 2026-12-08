@@ -1,28 +1,33 @@
 # ClariCase
 
-A consumer writes a complaint in their own words. ClariCase reads it, decides
-which of eleven support teams owns it, names the likely issue, and hands back
-a tracking ID. No product dropdown, no issue dropdown, no queue to sit in
-while someone reads it to work out where it goes.
+ClariCase is a routing tool for a bank's complaint-handling staff. Complaints
+arrive as free text, written however the customer chose to write them. Staff
+paste one in or upload a batch, and ClariCase decides which of eleven teams
+owns each complaint, names the likely issue, and issues a tracking ID. When it
+is not confident, it does not guess: the complaint waits in a review queue for
+a person to assign.
 
 On held-out complaints it routes **61.5% with no human intervention at 94.8% precision**,
 in 26.5 ms, with no team falling below an 85% precision floor.
 
-**Live app:** https://claricase-enmuypbz78oqjgiec98bhw.streamlit.app/
+**Live app:** https://claricase-sriramm-demo.northcentralus.cloudapp.azure.com
+(React workspace and FastAPI on an Azure VM; see
+[deploy/azure/README.md](deploy/azure/README.md)). The earlier Streamlit
+interface is still at https://claricase-enmuypbz78oqjgiec98bhw.streamlit.app/.
 
 **Repository:** https://github.com/farcypeer46/ClariCase
 ## **Demo**
 
 ![A routed complaint: suggested team, issue, confidence and tracking ID](docs/img/result.png)
 
-*A complaint after routing, the suggested team, the issue within it, the
-confidence behind the decision, and the tracking ID the consumer keeps.*
+*A complaint after routing: the suggested team, the issue within it, the
+confidence behind the decision, and its tracking ID.*
 
 ---
 
 ## Contents
 
-**Using it** · [Quick start](#quick-start) · [Configuration](#configuration) · [Connecting Supabase](#connecting-supabase) · [Deploying](#deploying-to-streamlit-community-cloud) · [HTTP API](#http-api) · [Troubleshooting](#troubleshooting)
+**Using it** · [Quick start](#quick-start) · [Configuration](#configuration) · [Connecting Supabase](#connecting-supabase) · [Deploying](#deploying) · [HTTP API](#http-api) · [Troubleshooting](#troubleshooting)
 
 **Understanding it** · [The problem](#the-problem) · [What we claim](#what-we-claim) · [What it does](#what-it-does) · [How a complaint moves through the system](#how-a-complaint-moves-through-the-system)
 
@@ -39,12 +44,27 @@ git clone https://github.com/farcypeer46/ClariCase.git
 cd ClariCase
 python -m venv .venv && source .venv/bin/activate
 python -m pip install -r requirements.txt
-streamlit run streamlit_app.py
 ```
 
 On Windows, activate with `.\.venv\Scripts\Activate.ps1` instead.
 
-The app opens at http://localhost:8501. It runs out of the box: with no
+**React workspace** (the version deployed on Azure). Needs Node.js:
+
+```bash
+cd web && npm ci && cd ..
+python scripts/run_studio.py
+```
+
+It opens at http://127.0.0.1:5173, with the FastAPI bridge on port 8100.
+Details: [docs/studio.md](docs/studio.md).
+
+**Streamlit interface:**
+
+```bash
+streamlit run streamlit_app.py
+```
+
+It opens at http://localhost:8501. Both interfaces run out of the box: with no
 Supabase credentials it stores complaints in `data/app/complaints.db`, and
 with no LLM key it falls back to template explanations. The trained model
 ships in the repository at `docs/metrics/improved_model_1/model.joblib`.
@@ -93,7 +113,11 @@ interval covers 95%; the point estimate does not, and we record it as missed.
 
 ## What it does
 
-**Submit a complaint.** The consumer describes the problem and clicks Submit.
+Two interfaces share the same model and storage: the React workspace
+(`web/`, served by FastAPI, deployed on Azure) and the Streamlit app. Both are
+for the bank's staff.
+
+**Submit a complaint.** Staff paste in the complaint text and click Submit.
 The app shows whether the complaint was **Routed** or is **Under review**, the
 owning team (the top two or three with percentages when the model is less
 sure), the three most likely issues, the phrases in the complaint that drove
@@ -102,31 +126,37 @@ the decision, and a tracking ID such as `CC-72LSLC`.
 **Track a complaint.** Entering the tracking ID returns the status, the team,
 the most likely issue, and the original text.
 
-**Bulk upload.** An operations user can upload up to 2,000 complaints in one
-file and download a CSV of tracking IDs.
+**Bulk upload.** Staff can upload up to 2,000 complaints in one file and
+download a CSV of tracking IDs.
 
-**Review queue** (`/review`). Complaints the model declined sit here. An
-administrator assigns each to a team by hand.
+**Review queue** (`/review`). Complaints the model declined, or flagged for
+abusive language, sit here. A reviewer confirms the team and issue; the
+model's original choice is kept alongside theirs.
 
 **Analytics** (`/admin`). Volume, routing rate, per-team distribution and
 confidence spread over everything the running system has processed.
 
-Both admin pages are behind `CLARICASE_ADMIN_PASSWORD`.
+In the Streamlit app both admin pages sit behind a sign-in: a shared password
+(`CLARICASE_ADMIN_PASSWORD` or `[admin] password` in secrets) or named
+reviewer accounts under `[admin.users]`. The React workspace has the same
+tools in its Workspace panel.
 
 ## How a complaint moves through the system
 
-1. **Safety gate.** Threats, harassment and profanity are caught by
-   deterministic word and pattern checks with no network call. An LLM judge
-   screens for fabricated claims. A refused complaint is never classified,
-   routed or stored, and the judge fails open so a provider outage cannot
-   drop legitimate complaints.
-2. **PII masking.** CFPB narratives arrive already redacted; what a customer
+1. **PII masking.** CFPB narratives arrive already redacted; what a customer
    types does not. Card numbers, SSNs, phone numbers, emails, addresses and
    dates are masked before anything is stored, following the CFPB's own
    `XXXX` convention so the masked text still looks to the model like the
    text it was trained on.
-3. **Classification.** A hierarchical TF-IDF model picks the team, then the
-   issue within that team.
+2. **Classification.** A hierarchical TF-IDF model picks the team, then the
+   issue within that team. When the issue service is configured, a Groq LLM
+   picks the issue from that team's catalogue instead; if it cannot decide,
+   the complaint goes to review rather than taking a default issue.
+3. **Safety flags.** Threats, harassment and profanity are caught by
+   deterministic word and pattern checks with no network call. A flagged
+   complaint is still classified and stored, but it goes to review instead of
+   routing automatically. No complaint is rejected for its language, and no
+   LLM judges whether a customer's claim is true.
 4. **Routing decision.** Confidence at or above 0.818 routes automatically.
    Below it, the complaint goes to a person. The threshold is the only thing
    standing between the two outcomes, and it was set once, on validation data.
@@ -154,7 +184,7 @@ single global routing threshold, both fitted on validation and frozen.
 Write-ups: [docs/improved_model_1.md](docs/improved_model_1.md),
 [docs/baseline_model_2.md](docs/baseline_model_2.md).
 
-## what we built
+## Everything else we built
 
 | Model | What it is | Result | Status |
 |---|---|---|---|
@@ -214,10 +244,16 @@ unverified rather than solved.
 
 | Path | Contents |
 |---|---|
-| `streamlit_app.py` | Complaint intake and tracking |
+| `web/` | React workspace (Vite, Three.js team atlas, Workspace panels) |
+| `src/app/web_api.py`, `src/app/demo_api.py` | FastAPI bridge for the workspace; `demo_api` serves the built frontend on Azure |
+| `deploy/azure/` | Single-VM deployment: Docker Compose, Caddy HTTPS, optional LLM issue service |
+| `streamlit_app.py` | Streamlit entry point; registers the pages in `src/app/routes.py` |
+| `complaints.py` | Streamlit complaint intake, bulk upload and tracking |
 | `pages/` | `/admin` analytics, `/review` human review queue |
-| `src/app/` | Storage (Supabase or SQLite), PII masking, bulk upload, highlighting, theme |
-| `src/safety/` | Content gate: lexicon checks and the LLM judge |
+| `src/app/` | Shared inference, storage (Supabase or SQLite), PII masking, bulk jobs, security, highlighting |
+| `src/safety/` | Language flags (lexicon checks) that send a complaint to review |
+| `scripts/` | Local launchers (`run_studio.py`, `run_local.py`) and the Azure packager |
+| `.github/workflows/` | CI: backend checks and the frontend test and build |
 | `src/improved_model_1/` | **Running model:** hierarchical TF-IDF + LinearSVC |
 | `src/improved_model_2/`, `src/improved_model_3/` | Embedding and FLAN-T5 models |
 | `src/ensemble/` | Stack, gate and label-shift correction |
@@ -241,8 +277,10 @@ degrades one feature rather than breaking the system.
 
 | Variable | Effect when unset |
 |---|---|
-| `CLARICASE_ADMIN_PASSWORD` | `/admin` and `/review` stay locked |
-| `GROQ_API_KEY` or `OPENAI_API_KEY` | Explanations fall back to templates; the misinformation judge fails open |
+| `CLARICASE_ADMIN_PASSWORD` | `/admin` and `/review` stay locked unless `[admin] password` or `[admin.users]` is set in secrets |
+| `CLARICASE_STORAGE` | `supabase` when Supabase credentials exist, otherwise `sqlite` |
+| `CLARICASE_ISSUE_URL`, `CLARICASE_SERVICE_TOKEN` | Issues come from the local SVM instead of the LLM issue service |
+| `EXPLAIN_BACKEND`, `EXPLAIN_API_KEY`, `EXPLAIN_MODEL` | Explanations fall back to templates |
 | `LOG_LEVEL` | Defaults to `INFO` |
 
 Supabase credentials go in `.streamlit/secrets.toml`, not the environment.
@@ -294,14 +332,28 @@ See [Connecting Supabase](#connecting-supabase).
    key = "your-secret-key"
    ```
 
-## Deploying to Streamlit Community Cloud
+## Deploying
+
+### Azure (current deployment)
+
+The React workspace and its API run behind one HTTPS origin on a single Azure
+VM: Docker Compose runs the app and Caddy, and an optional second Compose file
+adds the Groq issue service. Build the frontend with `npm run build` in
+`web/`, package with `scripts/package_azure_demo.py`, then follow
+[deploy/azure/README.md](deploy/azure/README.md). Set `CLARICASE_STORAGE=supabase`
+and the Supabase URL and secret key in the VM's private env file to keep
+records in Supabase.
+
+### Streamlit Community Cloud
 
 1. Push the repository to GitHub, including
    `docs/metrics/improved_model_1/model.joblib`, which the app loads.
 2. Create an app from this repository with main file `streamlit_app.py`.
 3. Under **Advanced settings**, choose the newest Python version available.
-4. Paste the `[supabase]` block into the app's **Secrets**. Never put the
-   secret key in a file in the repository.
+4. Paste the `[supabase]` and `[admin]` blocks into the app's **Secrets**.
+   Never put the secret key in a file in the repository.
+5. After pulling new code, use **Reboot app** if a page fails with an import
+   error; Cloud can keep old modules cached.
 
 Free Supabase projects pause after about a week of inactivity and Streamlit
 apps sleep when unused. Open both before a demo.
@@ -414,7 +466,11 @@ autonomous routing.
 python -m pytest -q -m "not slow"   # fast tests
 python -m pytest -q                 # everything, including data-heavy tests
 cd platform && make test            # shared + router host tests
+cd web && npm test                  # frontend unit tests
 ```
+
+CI (`.github/workflows/app-verification.yml`) runs the backend checks and the
+frontend test and build on every pull request.
 
 The `svm-api` tests do not run on a host with Python 3.14 —
 `scikit-learn==1.9.1` and `numpy<2` have no cp314 wheels. Run them in the
@@ -442,10 +498,12 @@ pause after about a week of inactivity and Streamlit apps sleep when unused.
 Open both and wait for the project to resume.
 
 **Explanations look generic.** No LLM key is set, so the template fallback is
-writing them. Set `GROQ_API_KEY` or `OPENAI_API_KEY`.
+writing them. Set `EXPLAIN_BACKEND`, `EXPLAIN_API_KEY` and `EXPLAIN_MODEL`
+(environment, or top-level keys in Streamlit secrets).
 
-**`/admin` or `/review` rejects every password.**
-`CLARICASE_ADMIN_PASSWORD` is unset.
+**`/admin` or `/review` rejects every password.** No admin credentials are
+configured. Set `CLARICASE_ADMIN_PASSWORD`, or `[admin] password` (or
+`[admin.users]`) in `.streamlit/secrets.toml` or the Cloud app's Secrets.
 
 **Training fails immediately.** The 1.9 GB input CSV is not in Git. Place
 `complaints_product_issues_2024_2025.csv` in `data/processed/` first.
