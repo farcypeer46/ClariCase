@@ -5,16 +5,17 @@ which of eleven support teams owns it, names the likely issue, and hands back
 a tracking ID. No product dropdown, no issue dropdown, no queue to sit in
 while someone reads it to work out where it goes.
 
-On held-out complaints it routes **61.5% with no human at 94.8% precision**,
+On held-out complaints it routes **61.5% with no human intervention at 94.8% precision**,
 in 26.5 ms, with no team falling below an 85% precision floor.
 
 **Live app:** https://claricase-enmuypbz78oqjgiec98bhw.streamlit.app/
+
 **Repository:** https://github.com/farcypeer46/ClariCase
-**Licence:** MIT
+## **Demo**
 
 ![A routed complaint: suggested team, issue, confidence and tracking ID](docs/img/result.png)
 
-*A complaint after routing — the suggested team, the issue within it, the
+*A complaint after routing, the suggested team, the issue within it, the
 confidence behind the decision, and the tracking ID the consumer keeps.*
 
 ---
@@ -73,14 +74,14 @@ other one.
 
 ## What we claim
 
-On 109,834 held-out complaints, later in time than every complaint the model
+On 100k held-out complaints, later in time than every complaint the model
 was trained on:
 
 | | |
 |---|---:|
 | Routed with no human | **61.5%** |
 | Precision on what it routes | **94.8%** |
-| Teams below the 85% precision floor | **none of 11** |
+| Teams below the 85% precision floor | **0 of 11** |
 | Median time to route | **26.5 ms** |
 
 The calibration and the routing threshold were fitted on 153,502 validation
@@ -153,7 +154,7 @@ single global routing threshold, both fitted on validation and frozen.
 Write-ups: [docs/improved_model_1.md](docs/improved_model_1.md),
 [docs/baseline_model_2.md](docs/baseline_model_2.md).
 
-## Everything else we built
+## what we built
 
 | Model | What it is | Result | Status |
 |---|---|---|---|
